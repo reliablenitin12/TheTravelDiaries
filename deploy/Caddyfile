@@ -1,0 +1,4 @@
+thetraveldiaries.in, www.thetraveldiaries.in {
+	encode gzip
+	reverse_proxy app:4000
+}

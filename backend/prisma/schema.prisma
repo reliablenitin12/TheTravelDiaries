@@ -1,0 +1,726 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserStatus {
+  ACTIVE
+  BLOCKED
+  DEACTIVATED
+}
+
+enum TripStatus {
+  DRAFT
+  PUBLISHED
+  UNPUBLISHED
+  ARCHIVED
+}
+
+enum DestinationScope {
+  DOMESTIC
+  INTERNATIONAL
+}
+
+enum DepartureStatus {
+  DRAFT
+  OPEN
+  FILLING_FAST
+  SOLD_OUT
+  CLOSED
+  CANCELLED
+  COMPLETED
+}
+
+enum BookingStatus {
+  DRAFT
+  PENDING_PAYMENT
+  PARTIALLY_PAID
+  CONFIRMED
+  COMPLETED
+  PAYMENT_FAILED
+  EXPIRED
+  CANCELLATION_REQUESTED
+  CANCELLED
+  REFUND_PENDING
+  REFUNDED
+}
+
+enum PaymentStatus {
+  CREATED
+  PENDING
+  AUTHORIZED
+  CAPTURED
+  FAILED
+  REFUNDED
+}
+
+enum EnquiryType {
+  CONTACT
+  CUSTOM
+  CORPORATE
+}
+
+enum TicketStatus {
+  OPEN
+  IN_PROGRESS
+  WAITING_ON_CUSTOMER
+  RESOLVED
+  CLOSED
+}
+
+enum TicketPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+model User {
+  id                String     @id @default(uuid())
+  email             String     @unique
+  phone             String?    @unique
+  passwordHash      String?
+  googleId          String?    @unique
+  facebookId        String?    @unique
+  instagramId       String?    @unique
+  fullName          String
+  emailVerifiedAt   DateTime?
+  phoneVerifiedAt   DateTime?
+  status            UserStatus @default(ACTIVE)
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
+
+  roles             UserRole[]
+  refreshTokens     RefreshToken[]
+  travellers        TravellerProfile[]
+  bookings          Booking[]
+  reviews           Review[]
+  wishlist          Wishlist[]
+  tickets           SupportTicket[]
+  notifications     Notification[]
+  auditLogs         AuditLog[]
+
+  @@index([status])
+}
+
+model Role {
+  id          String           @id @default(uuid())
+  name        String           @unique
+  description String?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  users       UserRole[]
+  permissions RolePermission[]
+}
+
+model Permission {
+  id          String           @id @default(uuid())
+  key         String           @unique
+  description String?
+  roles       RolePermission[]
+}
+
+model UserRole {
+  userId String
+  roleId String
+  user   User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role   Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, roleId])
+}
+
+model RolePermission {
+  roleId       String
+  permissionId String
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+}
+
+model RefreshToken {
+  id         String    @id @default(uuid())
+  userId     String
+  tokenHash  String    @unique
+  familyId   String
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, familyId])
+}
+
+model TravellerProfile {
+  id          String   @id @default(uuid())
+  userId      String
+  fullName    String
+  email       String?
+  phone       String?
+  dateOfBirth DateTime?
+  gender      String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Destination {
+  id              String           @id @default(uuid())
+  name            String
+  slug            String           @unique
+  scope           DestinationScope
+  region          String?
+  summary         String
+  description     String
+  bestTimeToVisit String?
+  heroImageUrl    String?
+  seoTitle        String?
+  seoDescription  String?
+  isPublished     Boolean          @default(false)
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  trips           Trip[]
+  blogs           Blog[]
+
+  @@index([scope, isPublished])
+}
+
+model TripCategory {
+  id        String            @id @default(uuid())
+  name      String            @unique
+  slug      String            @unique
+  trips     TripCategoryMap[]
+}
+
+model TripType {
+  id    String         @id @default(uuid())
+  name  String         @unique
+  slug  String         @unique
+  trips TripTypeMap[]
+}
+
+model Trip {
+  id                 String     @id @default(uuid())
+  destinationId      String
+  title              String
+  slug               String     @unique
+  summary            String
+  description        String
+  durationNights     Int
+  durationDays       Int
+  difficulty         String?
+  minAge             Int?
+  maxAge             Int?
+  maxGroupSize       Int?
+  pickupLocation     String?
+  dropLocation       String?
+  startingPricePaise Int
+  compareAtPricePaise Int?
+  badge              String?
+  heroImageUrl       String?
+  highlights         Json?
+  thingsToCarry      String?
+  cancellationPolicy String?
+  advancePerPersonPaise Int     @default(100000)
+  status             TripStatus @default(DRAFT)
+  isFeatured         Boolean    @default(false)
+  seoTitle           String?
+  seoDescription     String?
+  createdAt          DateTime   @default(now())
+  updatedAt          DateTime   @updatedAt
+
+  destination Destination       @relation(fields: [destinationId], references: [id])
+  categories  TripCategoryMap[]
+  types       TripTypeMap[]
+  images      TripImage[]
+  videos      TripVideo[]
+  itinerary   ItineraryDay[]
+  inclusions  Inclusion[]
+  exclusions  Exclusion[]
+  faqs        TripFaq[]
+  pricing     TripPricing[]
+  departures  DepartureBatch[]
+  bookings    Booking[]
+  reviews     Review[]
+  wishlist    Wishlist[]
+
+  @@index([status, isFeatured, destinationId])
+}
+
+model TripCategoryMap {
+  tripId     String
+  categoryId String
+  trip       Trip         @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  category   TripCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@id([tripId, categoryId])
+}
+
+model TripTypeMap {
+  tripId String
+  typeId String
+  trip   Trip     @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  type   TripType @relation(fields: [typeId], references: [id], onDelete: Cascade)
+
+  @@id([tripId, typeId])
+}
+
+model TripImage {
+  id        String  @id @default(uuid())
+  tripId    String
+  url       String
+  alt       String?
+  sortOrder Int     @default(0)
+  trip      Trip    @relation(fields: [tripId], references: [id], onDelete: Cascade)
+
+  @@index([tripId])
+}
+
+model TripVideo {
+  id        String  @id @default(uuid())
+  tripId    String
+  url       String
+  title     String?
+  sortOrder Int     @default(0)
+  trip      Trip    @relation(fields: [tripId], references: [id], onDelete: Cascade)
+
+  @@index([tripId])
+}
+
+model ItineraryDay {
+  id            String              @id @default(uuid())
+  tripId        String
+  dayNumber     Int
+  title         String
+  description   String
+  meals         String?
+  accommodation String?
+  distanceKm    Float?
+  travelHours   Float?
+  imageUrl      String?
+  trip          Trip                @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  activities    ItineraryActivity[]
+
+  @@unique([tripId, dayNumber])
+}
+
+model ItineraryActivity {
+  id             String       @id @default(uuid())
+  itineraryDayId String
+  title          String
+  description    String?
+  location       String?
+  day            ItineraryDay @relation(fields: [itineraryDayId], references: [id], onDelete: Cascade)
+}
+
+model Inclusion {
+  id     String @id @default(uuid())
+  tripId String
+  label  String
+  trip   Trip   @relation(fields: [tripId], references: [id], onDelete: Cascade)
+}
+
+model Exclusion {
+  id     String @id @default(uuid())
+  tripId String
+  label  String
+  trip   Trip   @relation(fields: [tripId], references: [id], onDelete: Cascade)
+}
+
+model TripFaq {
+  id       String @id @default(uuid())
+  tripId   String
+  question String
+  answer   String
+  trip     Trip   @relation(fields: [tripId], references: [id], onDelete: Cascade)
+}
+
+model RoomType {
+  id      String        @id @default(uuid())
+  name    String        @unique
+  occupancy Int
+  pricing TripPricing[]
+}
+
+model TripPricing {
+  id              String   @id @default(uuid())
+  tripId          String
+  roomTypeId      String
+  adultPricePaise Int
+  childPricePaise Int?
+  taxPercent      Float    @default(0)
+  trip            Trip     @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  roomType        RoomType @relation(fields: [roomTypeId], references: [id])
+
+  @@unique([tripId, roomTypeId])
+}
+
+model DepartureBatch {
+  id              String          @id @default(uuid())
+  tripId          String
+  startDate       DateTime
+  endDate         DateTime
+  pickupLocation  String
+  capacity        Int
+  seatsAvailable  Int
+  status          DepartureStatus @default(DRAFT)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  trip            Trip            @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  bookings        Booking[]
+  holds           SeatHold[]
+
+  @@index([tripId, startDate, status])
+}
+
+model Coupon {
+  id              String    @id @default(uuid())
+  code            String    @unique
+  description     String?
+  percentOff      Float?
+  amountOffPaise  Int?
+  maxRedemptions  Int?
+  redeemedCount   Int       @default(0)
+  startsAt        DateTime?
+  endsAt          DateTime?
+  isActive        Boolean   @default(true)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  bookings        Booking[]
+}
+
+model SeatHold {
+  id         String         @id @default(uuid())
+  bookingId  String         @unique
+  batchId    String
+  seats      Int
+  expiresAt  DateTime
+  createdAt  DateTime       @default(now())
+  booking    Booking        @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  batch      DepartureBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+
+  @@index([batchId, expiresAt])
+}
+
+model Booking {
+  id                   String        @id @default(uuid())
+  bookingNumber        String        @unique
+  userId               String
+  tripId               String
+  batchId              String
+  couponId             String?
+  occupancy            String
+  travellerCount       Int
+  subtotalPaise        Int
+  discountPaise        Int           @default(0)
+  taxPaise             Int           @default(0)
+  totalPaise           Int
+  payableNowPaise      Int
+  amountPaidPaise      Int           @default(0)
+  status               BookingStatus @default(DRAFT)
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+
+  user       User                   @relation(fields: [userId], references: [id])
+  trip       Trip                   @relation(fields: [tripId], references: [id])
+  batch      DepartureBatch         @relation(fields: [batchId], references: [id])
+  coupon     Coupon?                @relation(fields: [couponId], references: [id])
+  travellers BookingTraveller[]
+  payments   Payment[]
+  history    BookingStatusHistory[]
+  hold       SeatHold?
+  invoice    Invoice?
+  refunds    Refund[]
+
+  @@index([userId, status, createdAt])
+  @@index([batchId, status])
+}
+
+model BookingTraveller {
+  id          String   @id @default(uuid())
+  bookingId   String
+  fullName    String
+  email       String?
+  phone       String?
+  dateOfBirth DateTime?
+  gender      String?
+  isChild     Boolean  @default(false)
+  booking     Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+}
+
+model BookingStatusHistory {
+  id         String        @id @default(uuid())
+  bookingId  String
+  fromStatus BookingStatus?
+  toStatus   BookingStatus
+  note       String?
+  createdAt  DateTime      @default(now())
+  booking    Booking       @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+}
+
+model Payment {
+  id                 String        @id @default(uuid())
+  bookingId          String
+  provider           String        @default("razorpay")
+  providerOrderId    String?       @unique
+  providerPaymentId  String?       @unique
+  providerEventId    String?       @unique
+  amountPaise        Int
+  status             PaymentStatus @default(CREATED)
+  rawPayload         Json?
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+  booking            Booking       @relation(fields: [bookingId], references: [id])
+  refunds            Refund[]
+
+  @@index([bookingId, status])
+}
+
+model Refund {
+  id               String   @id @default(uuid())
+  bookingId        String
+  paymentId        String
+  amountPaise      Int
+  reason           String?
+  status           String
+  providerRefundId String?  @unique
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  booking          Booking  @relation(fields: [bookingId], references: [id])
+  payment          Payment  @relation(fields: [paymentId], references: [id])
+}
+
+model Invoice {
+  id            String   @id @default(uuid())
+  bookingId     String   @unique
+  invoiceNumber String   @unique
+  issuedAt      DateTime @default(now())
+  pdfUrl        String?
+  booking       Booking  @relation(fields: [bookingId], references: [id])
+}
+
+model Wishlist {
+  userId    String
+  tripId    String
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  trip      Trip     @relation(fields: [tripId], references: [id], onDelete: Cascade)
+
+  @@id([userId, tripId])
+}
+
+model Review {
+  id         String   @id @default(uuid())
+  userId     String
+  tripId     String
+  rating     Int
+  title      String?
+  body       String
+  isPublished Boolean @default(false)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  user       User     @relation(fields: [userId], references: [id])
+  trip       Trip     @relation(fields: [tripId], references: [id])
+
+  @@index([tripId, isPublished])
+}
+
+model Testimonial {
+  id          String   @id @default(uuid())
+  authorName  String
+  quote       String
+  tripName    String?
+  isPublished Boolean  @default(false)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model BlogCategory {
+  id    String @id @default(uuid())
+  name  String @unique
+  slug  String @unique
+  blogs Blog[]
+}
+
+model Blog {
+  id             String        @id @default(uuid())
+  categoryId     String?
+  destinationId  String?
+  title          String
+  slug           String        @unique
+  excerpt        String
+  body           String
+  coverImageUrl  String?
+  seoTitle       String?
+  seoDescription String?
+  isPublished    Boolean       @default(false)
+  publishedAt    DateTime?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  category       BlogCategory? @relation(fields: [categoryId], references: [id])
+  destination    Destination?  @relation(fields: [destinationId], references: [id])
+
+  @@index([isPublished, publishedAt])
+}
+
+model Faq {
+  id          String  @id @default(uuid())
+  question    String
+  answer      String
+  groupName   String?
+  sortOrder   Int     @default(0)
+  isPublished Boolean @default(true)
+}
+
+model HomepageSection {
+  id        String   @id @default(uuid())
+  key       String   @unique
+  title     String
+  payload   Json
+  isEnabled Boolean  @default(true)
+  sortOrder Int      @default(0)
+  updatedAt DateTime @updatedAt
+}
+
+model HomepageBanner {
+  id        String   @id @default(uuid())
+  title     String
+  subtitle  String?
+  imageUrl  String
+  ctaLabel  String?
+  ctaHref   String?
+  isEnabled Boolean  @default(true)
+  sortOrder Int      @default(0)
+}
+
+model WebsiteContent {
+  id        String   @id @default(uuid())
+  key       String   @unique
+  title     String
+  body      String
+  updatedAt DateTime @updatedAt
+}
+
+model Enquiry {
+  id          String      @id @default(uuid())
+  type        EnquiryType
+  name        String
+  email       String
+  phone       String
+  destination String?
+  message     String?
+  payload     Json?
+  status      String      @default("NEW")
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  @@index([type, status, createdAt])
+}
+
+model SupportTicket {
+  id         String         @id @default(uuid())
+  userId     String?
+  subject    String
+  status     TicketStatus   @default(OPEN)
+  priority   TicketPriority @default(MEDIUM)
+  createdAt  DateTime       @default(now())
+  updatedAt  DateTime       @updatedAt
+  user       User?          @relation(fields: [userId], references: [id])
+  messages   SupportMessage[]
+  notes      SupportInternalNote[]
+
+  @@index([status, priority])
+}
+
+model SupportMessage {
+  id        String        @id @default(uuid())
+  ticketId  String
+  author    String
+  body      String
+  createdAt DateTime      @default(now())
+  ticket    SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+}
+
+model SupportInternalNote {
+  id        String        @id @default(uuid())
+  ticketId  String
+  author    String
+  body      String
+  createdAt DateTime      @default(now())
+  ticket    SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+}
+
+model Notification {
+  id        String   @id @default(uuid())
+  userId    String
+  title     String
+  body      String
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+}
+
+model NotificationTemplate {
+  id        String   @id @default(uuid())
+  key       String   @unique
+  channel   String
+  subject   String?
+  body      String
+  isEnabled Boolean  @default(true)
+  updatedAt DateTime @updatedAt
+}
+
+model NewsletterSubscriber {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+}
+
+model CommunicationLog {
+  id        String   @id @default(uuid())
+  channel   String
+  recipient String
+  template  String?
+  status    String
+  payload   Json?
+  createdAt DateTime @default(now())
+}
+
+model BusinessSetting {
+  id        String   @id @default(uuid())
+  key       String   @unique
+  value     String
+  updatedAt DateTime @updatedAt
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  actorId    String?
+  action     String
+  entityType String
+  entityId   String?
+  metadata   Json?
+  createdAt  DateTime @default(now())
+  actor      User?    @relation(fields: [actorId], references: [id])
+
+  @@index([entityType, entityId, createdAt])
+}
+
+model MediaAsset {
+  id        String   @id @default(uuid())
+  url       String
+  publicId  String?
+  mimeType  String
+  bytes     Int
+  createdAt DateTime @default(now())
+}

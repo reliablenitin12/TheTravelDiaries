@@ -1,0 +1,81 @@
+import { prisma } from "./prisma.js";
+
+export const CMS_DEFAULTS: Record<string, string> = {
+  brandName: "The Travel Diaries",
+  ownerName: "Amit Kumar",
+  phone: "9103369258",
+  whatsapp: "9103369258",
+  email: "workwiththetraveldiaries@gmail.com",
+  defaultAdvancePaise: "100000",
+  tagline: "Every Journey Has a Story. Let's Create Yours.",
+  logoUrl: "/brand/logo.jpg",
+  heroImageUrl: "https://images.unsplash.com/photo-1469474968028-56623f02e42e?auto=format&fit=crop&w=1800&q=80",
+  heroEyebrow: "The Travel Diaries",
+  searchPlaceholder: "Where do you want to go?",
+  groupAgeValue: "18-40",
+  groupAgeLabel: "Typical group age",
+  featuredTitle: "Featured trips",
+  bestsellersTitle: "Best sellers",
+  upcomingTitle: "Upcoming departures",
+  backpackingTitle: "Backpacking",
+  treksTitle: "Himalayan treks",
+  internationalTitle: "International",
+  destinationsTitle: "Destinations",
+  customTitle: "Customized and corporate trips",
+  customBody: "Private groups, colleges, and companies can ask for a planned itinerary around dates, budget, and pace.",
+  customCta: "Request a custom trip",
+  corporateCta: "Corporate enquiry",
+  valueProp1: "Trip captains",
+  valueProp2: "Safe group travel",
+  valueProp3: "Clear pricing",
+  valueProp4: "Support on call",
+  storiesTitle: "Traveller stories",
+  blogsTitle: "Travel notes",
+  faqTitle: "Have any doubts?",
+  tripsPageTitle: "Explore trips",
+  tripsPageIntro: "Filter by destination, month, budget, and trip style.",
+};
+
+export async function loadCmsSettings() {
+  const rows = await prisma.businessSetting.findMany();
+  const stored = Object.fromEntries(rows.filter((row) => row.value.trim()).map((row) => [row.key, row.value]));
+  return { ...CMS_DEFAULTS, ...stored };
+}
+
+export function publicSettingsFrom(settings: Record<string, string>) {
+  return {
+    brandName: settings.brandName,
+    ownerName: settings.ownerName,
+    phone: settings.phone,
+    whatsapp: settings.whatsapp,
+    email: settings.email,
+    defaultAdvancePaise: Number(settings.defaultAdvancePaise || 100000),
+    tagline: settings.tagline,
+    logoUrl: settings.logoUrl,
+    heroImageUrl: settings.heroImageUrl,
+    heroEyebrow: settings.heroEyebrow,
+    searchPlaceholder: settings.searchPlaceholder,
+    groupAgeValue: settings.groupAgeValue,
+    groupAgeLabel: settings.groupAgeLabel,
+    featuredTitle: settings.featuredTitle,
+    bestsellersTitle: settings.bestsellersTitle,
+    upcomingTitle: settings.upcomingTitle,
+    backpackingTitle: settings.backpackingTitle,
+    treksTitle: settings.treksTitle,
+    internationalTitle: settings.internationalTitle,
+    destinationsTitle: settings.destinationsTitle,
+    customTitle: settings.customTitle,
+    customBody: settings.customBody,
+    customCta: settings.customCta,
+    corporateCta: settings.corporateCta,
+    valueProp1: settings.valueProp1,
+    valueProp2: settings.valueProp2,
+    valueProp3: settings.valueProp3,
+    valueProp4: settings.valueProp4,
+    storiesTitle: settings.storiesTitle,
+    blogsTitle: settings.blogsTitle,
+    faqTitle: settings.faqTitle,
+    tripsPageTitle: settings.tripsPageTitle,
+    tripsPageIntro: settings.tripsPageIntro,
+  };
+}
