@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../app.js";
 import { prisma } from "../lib/prisma.js";
 import { redis } from "../lib/redis.js";
+import { clearTestCatalog, ensureTestCatalog } from "./catalogFixture.js";
 
 const app = createApp();
 const stamp = Date.now();
@@ -22,6 +23,10 @@ async function auth(path: string) {
 }
 
 describe("public catalog and content", () => {
+  beforeAll(async () => {
+    await ensureTestCatalog();
+  });
+
   it("returns health, ready, settings, home, and catalog lists", async () => {
     const health = await request(app).get("/api/v1/health");
     expect(health.status).toBe(200);
@@ -43,8 +48,14 @@ describe("public catalog and content", () => {
 
     const destinations = await request(app).get("/api/v1/destinations");
     expect(destinations.body.meta.total).toBeGreaterThan(0);
+    expect(Array.isArray(destinations.body.data[0].images)).toBe(true);
 
     expect((await request(app).get("/api/v1/categories")).status).toBe(200);
+    const filters = await request(app).get("/api/v1/catalog/filters");
+    expect(filters.status).toBe(200);
+    expect(filters.body.data.categories.length).toBeGreaterThan(0);
+    expect(filters.body.data.durations.length).toBeGreaterThan(0);
+    expect(home.body.data.categoryRows.length).toBeGreaterThan(0);
     expect((await request(app).get("/api/v1/faqs")).status).toBe(200);
     expect((await request(app).get("/api/v1/reviews")).status).toBe(200);
     expect((await request(app).get("/api/v1/blogs")).status).toBe(200);
@@ -81,6 +92,7 @@ describe("public catalog and content", () => {
     const detail = await request(app).get("/api/v1/trips/kashmir-winter-journey");
     expect(detail.status).toBe(200);
     expect(detail.body.data.itinerary.length).toBeGreaterThan(0);
+    expect(detail.body.data.advancePerPersonPaise).toBe(100);
     tripId = detail.body.data.id;
     const openBatch = await prisma.departureBatch.create({
       data: {
@@ -227,6 +239,7 @@ describe("auth, booking, and account", () => {
     });
     expect(quote.status).toBe(200);
     expect(quote.body.data.unitPricePaise).toBeGreaterThan(0);
+    expect(quote.body.data.advancePaise).toBe(100);
 
     expect(
       (
@@ -262,6 +275,14 @@ describe("auth, booking, and account", () => {
     ).toBe(409);
 
     expect((await request(app).post("/api/v1/bookings").send({ tripId, batchId, occupancy: "Triple", travellers: [{ fullName: "Cover Traveller" }] })).status).toBe(401);
+    expect(
+      (
+        await request(app)
+          .post("/api/v1/bookings")
+          .set("Authorization", `Bearer ${token}`)
+          .send({ tripId, batchId, occupancy: "Triple", travellers: [{ fullName: "A", phone: "123" }] })
+      ).status,
+    ).toBe(400);
 
     const booking = await request(app)
       .post("/api/v1/bookings")
@@ -273,6 +294,7 @@ describe("auth, booking, and account", () => {
         travellers: [{ fullName: "Cover Traveller", phone }],
       });
     expect(booking.status).toBe(201);
+    expect(booking.body.data.payableNowPaise).toBe(100);
     bookingId = booking.body.data.id;
 
     expect(
@@ -315,11 +337,74 @@ describe("auth, booking, and account", () => {
     expect((await request(app).post(`/api/v1/bookings/${bookingId}/coupon`).set("Authorization", `Bearer ${token}`).send({ code: "TTD500" })).status).toBe(200);
     expect((await request(app).post("/api/v1/bookings/missing/coupon").set("Authorization", `Bearer ${token}`).send({ code: "TTD500" })).status).toBe(404);
 
-    const paid = await request(app).post(`/api/v1/bookings/${bookingId}/pay-advance`).set("Authorization", `Bearer ${token}`);
-    expect(paid.body.data.status).toBe("PARTIALLY_PAID");
-    expect((await request(app).post(`/api/v1/bookings/${bookingId}/pay-advance`).set("Authorization", `Bearer ${token}`)).status).toBe(409);
+    expect((await request(app).get(`/api/v1/bookings/${bookingId}/payment`)).status).toBe(401);
+    const checkout = await request(app).get(`/api/v1/bookings/${bookingId}/payment`).set("Authorization", `Bearer ${token}`);
+    expect(checkout.status).toBe(200);
+    expect(checkout.body.data.amountPaise).toBe(100);
+    expect(checkout.body.data.intents.phonepe).toContain("phonepe://pay");
+    expect(checkout.body.data.intents.upi).toContain("upi://pay");
+    expect((await request(app).post(`/api/v1/bookings/${bookingId}/pay-advance`).set("Authorization", `Bearer ${token}`).send({ provider: "phonepe" })).status).toBe(400);
+    await prisma.businessSetting.update({ where: { key: "upiId" }, data: { value: "" } });
+    expect((await request(app).get(`/api/v1/bookings/${bookingId}/payment`).set("Authorization", `Bearer ${token}`)).body.data.intents).toBeNull();
+    expect(
+      (await request(app).post(`/api/v1/bookings/${bookingId}/pay-advance`).set("Authorization", `Bearer ${token}`).send({ provider: "phonepe", upiReference: `WAIT${stamp}` })).status,
+    ).toBe(409);
+    await prisma.businessSetting.update({ where: { key: "upiId" }, data: { value: "testdiaries@upi" } });
+    const paid = await request(app)
+      .post(`/api/v1/bookings/${bookingId}/pay-advance`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ provider: "phonepe", upiReference: `UPI${stamp}`, amountPaise: 100 });
+    expect(paid.body.data.status).toBe("PENDING_PAYMENT");
+    expect(paid.body.data.payments[0].status).toBe("PENDING");
+    expect((await request(app).post(`/api/v1/bookings/${bookingId}/pay-advance`).set("Authorization", `Bearer ${token}`).send({ provider: "phonepe", upiReference: `UPI${stamp}` })).body.data.status).toBe("PENDING_PAYMENT");
+    expect((await request(app).post(`/api/v1/bookings/${bookingId}/pay-advance`).set("Authorization", `Bearer ${token}`).send({ provider: "phonepe", upiReference: `NEXT${stamp}` })).status).toBe(409);
     expect((await request(app).post(`/api/v1/bookings/${bookingId}/coupon`).set("Authorization", `Bearer ${token}`).send({ code: "TTD500" })).status).toBe(409);
-    expect((await request(app).post("/api/v1/bookings/missing/pay-advance").set("Authorization", `Bearer ${token}`)).status).toBe(404);
+    await prisma.seatHold.update({ where: { bookingId }, data: { expiresAt: new Date("2020-01-01") } });
+    expect((await request(app).get(`/api/v1/bookings/${bookingId}/payment`).set("Authorization", `Bearer ${token}`)).body.data.booking.status).toBe("PENDING_PAYMENT");
+    const pendingPayment = await prisma.payment.findFirstOrThrow({ where: { bookingId, providerPaymentId: `UPI${stamp}` } });
+    await prisma.payment.update({ where: { id: pendingPayment.id }, data: { status: "CAPTURED" } });
+    await prisma.booking.update({ where: { id: bookingId }, data: { status: "CONFIRMED", amountPaidPaise: 100 } });
+    await prisma.seatHold.deleteMany({ where: { bookingId } });
+    const remaining = await request(app)
+      .post(`/api/v1/bookings/${bookingId}/pay-advance`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ provider: "phonepe", upiReference: `REM${stamp}`, amountPaise: 50000 });
+    expect(remaining.status).toBe(200);
+    expect(remaining.body.data.payments.some((payment: { status: string }) => payment.status === "PENDING")).toBe(true);
+    await prisma.payment.updateMany({ where: { bookingId, providerPaymentId: `REM${stamp}` }, data: { status: "FAILED" } });
+    expect((await request(app).post(`/api/v1/bookings/${bookingId}/pay-advance`).set("Authorization", `Bearer ${token}`).send({ provider: "phonepe", upiReference: `BIG${stamp}`, amountPaise: 99999999 })).status).toBe(409);
+    await prisma.booking.update({ where: { id: bookingId }, data: { status: "CANCELLED" } });
+    expect((await request(app).post(`/api/v1/bookings/${bookingId}/pay-advance`).set("Authorization", `Bearer ${token}`).send({ provider: "phonepe", upiReference: `CAN${stamp}` })).status).toBe(409);
+    const paidBooking = await prisma.booking.findUniqueOrThrow({ where: { id: bookingId } });
+    await prisma.payment.create({ data: { bookingId, amountPaise: paidBooking.totalPaise, status: "CAPTURED", provider: "manual" } });
+    await prisma.booking.update({ where: { id: bookingId }, data: { status: "CONFIRMED", amountPaidPaise: paidBooking.totalPaise } });
+    expect((await request(app).post(`/api/v1/bookings/${bookingId}/pay-advance`).set("Authorization", `Bearer ${token}`).send({ provider: "phonepe", upiReference: `FULL${stamp}` })).status).toBe(409);
+    await prisma.booking.update({ where: { id: bookingId }, data: { status: "CONFIRMED", amountPaidPaise: 100 } });
+    expect((await request(app).post("/api/v1/bookings/missing/pay-advance").set("Authorization", `Bearer ${token}`).send({ provider: "upi", upiReference: "MISSING1" })).status).toBe(404);
+    expect((await request(app).get("/api/v1/bookings/missing/payment").set("Authorization", `Bearer ${token}`)).status).toBe(404);
+
+    const second = await request(app)
+      .post("/api/v1/bookings")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ tripId, batchId, occupancy: "Triple", travellers: [{ fullName: "Second Guest" }] });
+    expect(second.status).toBe(201);
+    expect(
+      (
+        await request(app)
+          .post(`/api/v1/bookings/${second.body.data.id}/pay-advance`)
+          .set("Authorization", `Bearer ${token}`)
+          .send({ provider: "phonepe", upiReference: `UPI${stamp}` })
+      ).status,
+    ).toBe(409);
+    await prisma.seatHold.update({ where: { bookingId: second.body.data.id }, data: { expiresAt: new Date("2020-01-01") } });
+    expect(
+      (
+        await request(app)
+          .post(`/api/v1/bookings/${second.body.data.id}/pay-advance`)
+          .set("Authorization", `Bearer ${token}`)
+          .send({ provider: "upi", upiReference: `EXP${stamp}` })
+      ).status,
+    ).toBe(409);
 
     const mine = await auth("/api/v1/me/bookings");
     expect(mine.body.data.length).toBeGreaterThan(0);
@@ -394,26 +479,19 @@ describe("auth, booking, and account", () => {
     await request(app).post(`/api/v1/me/bookings/${lastBooking.body.data.id}/cancel`).set("Authorization", `Bearer ${token}`);
     const restored = await prisma.departureBatch.findUnique({ where: { id: lastSeat.id } });
     expect(restored?.seatsAvailable).toBe(1);
-    expect(restored?.status).toBe("OPEN");
+    expect(restored?.status).toBe("FILLING_FAST");
+
+    const expiredHold = await request(app)
+      .post("/api/v1/bookings")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ tripId, batchId: lastSeat.id, occupancy: "Quad", travellers: [{ fullName: "Cover Traveller" }] });
+    await prisma.seatHold.update({ where: { bookingId: expiredHold.body.data.id }, data: { expiresAt: new Date("2020-01-01") } });
+    expect((await request(app).post(`/api/v1/me/bookings/${expiredHold.body.data.id}/cancel`).set("Authorization", `Bearer ${token}`)).status).toBe(409);
   });
 });
 
 afterAll(async () => {
-  const trip = await prisma.trip.findUnique({ where: { slug: "kashmir-winter-journey" } });
-  if (trip) {
-    const extras = await prisma.departureBatch.findMany({
-      where: { tripId: trip.id, startDate: { gte: new Date("2027-04-01T00:00:00.000Z") } },
-      include: { bookings: true },
-    });
-    for (const batch of extras) {
-      const bookingIds = batch.bookings.map((booking) => booking.id);
-      if (bookingIds.length) {
-        await prisma.payment.deleteMany({ where: { bookingId: { in: bookingIds } } });
-        await prisma.booking.deleteMany({ where: { id: { in: bookingIds } } });
-      }
-      await prisma.departureBatch.delete({ where: { id: batch.id } });
-    }
-  }
+  await clearTestCatalog();
   await prisma.$disconnect();
   redis.disconnect();
 });

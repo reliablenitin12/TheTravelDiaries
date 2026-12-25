@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createApp } from "../app.js";
 import { notifyAdmins } from "../lib/notifyAdmins.js";
 import { prisma } from "../lib/prisma.js";
+import { clearTestCatalog, ensureTestCatalog } from "./catalogFixture.js";
 
 const app = createApp();
 const stamp = Date.now();
@@ -25,6 +26,7 @@ async function admin(method: "get" | "post" | "patch" | "put" | "delete", path: 
 
 describe("super admin console", () => {
   beforeAll(async () => {
+    await ensureTestCatalog();
     const role = await prisma.role.findUniqueOrThrow({ where: { name: "SUPER_ADMIN" } });
     const adminUser = await prisma.user.create({
       data: {
@@ -57,6 +59,7 @@ describe("super admin console", () => {
         create: { userId: owner.id, roleId: role.id },
       });
     }
+    await clearTestCatalog();
     await prisma.$disconnect();
   });
 
@@ -99,6 +102,33 @@ describe("super admin console", () => {
     destinationId = destination.body.data.id;
     expect((await admin("get", "/api/v1/admin/destinations")).status).toBe(200);
     expect((await admin("patch", `/api/v1/admin/destinations/${destinationId}`, { summary: "Updated hills" })).status).toBe(200);
+    const namedOnly = await admin("post", "/api/v1/admin/destinations", { name: `Name Only ${stamp}`, scope: "DOMESTIC" });
+    expect(namedOnly.status).toBe(201);
+    expect((await admin("delete", `/api/v1/admin/destinations/${namedOnly.body.data.id}`)).status).toBe(200);
+    expect(
+      (
+        await admin("patch", `/api/v1/admin/destinations/${destinationId}`, {
+          images: ["/places/manali.jpg", "/places/kasol.jpg"],
+        })
+      ).status,
+    ).toBe(200);
+    const withImages = await admin("post", "/api/v1/admin/destinations", {
+      name: `Gallery Hills ${stamp}`,
+      scope: "DOMESTIC",
+      images: ["/places/spiti.jpg", "/places/auli.jpg"],
+    });
+    expect(withImages.status).toBe(201);
+    expect(withImages.body.data.images).toHaveLength(2);
+    expect((await admin("delete", `/api/v1/admin/destinations/${withImages.body.data.id}`)).status).toBe(200);
+    expect(
+      (
+        await admin("post", "/api/v1/admin/destinations", {
+          name: `Too Many Photos ${stamp}`,
+          scope: "DOMESTIC",
+          images: ["/1.jpg", "/2.jpg", "/3.jpg", "/4.jpg", "/5.jpg", "/6.jpg"],
+        })
+      ).status,
+    ).toBe(400);
 
     const trip = await admin("post", "/api/v1/admin/trips", {
       destinationId,
@@ -149,24 +179,48 @@ describe("super admin console", () => {
     expect(departure.status).toBe(201);
     expect((await admin("patch", `/api/v1/admin/departures/${departure.body.data.id}`, { status: "FILLING_FAST", seatsAvailable: 8 })).status).toBe(200);
 
-    const quoteTrip = await prisma.trip.findFirst({ where: { status: "PUBLISHED", departures: { some: { seatsAvailable: { gt: 0 } } } }, include: { departures: true } });
+    const quoteTrip = await prisma.trip.findUniqueOrThrow({
+      where: { slug: "kashmir-winter-journey" },
+      include: { departures: { where: { seatsAvailable: { gt: 0 } } } },
+    });
     const booking = await request(app)
       .post("/api/v1/bookings")
       .set("Authorization", `Bearer ${travellerToken}`)
       .send({
-        tripId: quoteTrip!.id,
-        batchId: quoteTrip!.departures[0].id,
+        tripId: quoteTrip.id,
+        batchId: quoteTrip.departures[0].id,
         occupancy: "Triple",
         travellers: [{ fullName: "Cover Guest" }],
       });
     bookingId = booking.body.data.id;
     expect((await admin("get", "/api/v1/admin/bookings")).status).toBe(200);
     expect((await admin("patch", `/api/v1/admin/bookings/${bookingId}`, { status: "CONFIRMED", note: "Paid offline" })).status).toBe(200);
-    expect((await admin("post", `/api/v1/admin/bookings/${bookingId}/payments`, { amountPaise: 100000 })).status).toBe(200);
+    expect((await admin("post", `/api/v1/admin/bookings/${bookingId}/payments`, { amountPaise: 100000 })).status).toBe(409);
     expect((await admin("patch", "/api/v1/admin/bookings/missing", { status: "CANCELLED" })).status).toBe(404);
     expect((await admin("post", "/api/v1/admin/bookings/missing/payments", { amountPaise: 1000 })).status).toBe(404);
     expect((await admin("get", "/api/v1/admin/payments")).status).toBe(200);
+    const waitingPay = await prisma.payment.create({
+      data: { bookingId, amountPaise: 100, status: "PENDING", provider: "phonepe", providerPaymentId: `WAIT${stamp}` },
+    });
+    expect((await admin("post", `/api/v1/admin/payments/${waitingPay.id}/confirm`)).status).toBe(200);
+    expect((await admin("post", `/api/v1/admin/payments/${waitingPay.id}/confirm`)).status).toBe(200);
+    expect((await admin("post", "/api/v1/admin/payments/missing/confirm")).status).toBe(404);
+    expect((await admin("post", `/api/v1/admin/payments/${waitingPay.id}/reject`)).status).toBe(409);
+    const failedPay = await prisma.payment.create({
+      data: { bookingId, amountPaise: 100, status: "FAILED", provider: "phonepe", providerPaymentId: `FAIL${stamp}` },
+    });
+    expect((await admin("post", `/api/v1/admin/payments/${failedPay.id}/confirm`)).status).toBe(409);
+    const rejectedPay = await prisma.payment.create({
+      data: { bookingId, amountPaise: 100, status: "PENDING", provider: "phonepe", providerPaymentId: `NOPE${stamp}` },
+    });
+    expect((await admin("post", `/api/v1/admin/payments/${rejectedPay.id}/reject`)).status).toBe(200);
+    expect((await admin("post", "/api/v1/admin/payments/missing/reject")).status).toBe(404);
     expect((await admin("patch", `/api/v1/admin/bookings/${bookingId}`, { status: "CANCELLED" })).status).toBe(200);
+    const closedPay = await prisma.payment.create({
+      data: { bookingId, amountPaise: 100, status: "PENDING", provider: "phonepe", providerPaymentId: `CLOSED${stamp}` },
+    });
+    expect((await admin("post", `/api/v1/admin/payments/${closedPay.id}/confirm`)).status).toBe(409);
+    expect((await admin("post", `/api/v1/admin/payments/${closedPay.id}/reject`)).status).toBe(200);
 
     const users = await admin("get", "/api/v1/admin/users");
     expect(users.body.data.length).toBeGreaterThan(0);
@@ -255,12 +309,14 @@ describe("super admin console", () => {
 
     const payments = await admin("get", "/api/v1/admin/payments");
     if (payments.body.data[0]) {
-      expect((await admin("patch", `/api/v1/admin/payments/${payments.body.data[0].id}`, { status: "CAPTURED" })).status).toBe(200);
+      expect((await admin("patch", `/api/v1/admin/payments/${payments.body.data[0].id}`, { status: "CAPTURED" })).status).toBe(409);
     }
     const extraPayment = await prisma.payment.create({
       data: { bookingId, amountPaise: 1000, status: "FAILED", provider: "manual" },
     });
-    expect((await admin("delete", `/api/v1/admin/payments/${extraPayment.id}`)).status).toBe(200);
+    expect((await admin("delete", `/api/v1/admin/payments/${extraPayment.id}`)).status).toBe(409);
+    expect((await admin("patch", "/api/v1/admin/payments/missing", { status: "CAPTURED" })).status).toBe(404);
+    expect((await admin("delete", "/api/v1/admin/payments/missing")).status).toBe(404);
     expect((await admin("post", "/api/v1/admin/uploads", { mimeType: "image/png", data: "!!!!!!!!" })).status).toBe(400);
 
     const createdReview = await admin("post", "/api/v1/admin/reviews", {
@@ -284,6 +340,57 @@ describe("super admin console", () => {
     expect((await admin("delete", `/api/v1/admin/uploads/${upload.body.data.id}`)).status).toBe(200);
     expect((await admin("delete", `/api/v1/admin/categories/${category.body.data.id}`)).status).toBe(200);
 
+    const banner = await admin("post", "/api/v1/admin/banners", { title: "Winter offer", imageUrl: "/places/manali.jpg", subtitle: "Snow trips" });
+    expect(banner.status).toBe(201);
+    expect((await admin("get", "/api/v1/admin/banners")).status).toBe(200);
+    expect((await admin("patch", `/api/v1/admin/banners/${banner.body.data.id}`, { isEnabled: false, sortOrder: 2 })).status).toBe(200);
+    expect((await request(app).get("/api/v1/home")).body.data.banners).toEqual(expect.any(Array));
+    expect((await admin("delete", `/api/v1/admin/banners/${banner.body.data.id}`)).status).toBe(200);
+
+    const section = await admin("post", "/api/v1/admin/sections", { key: `why-${stamp}`, title: "Why us", body: "Small groups" });
+    expect(section.status).toBe(201);
+    expect((await admin("get", "/api/v1/admin/sections")).status).toBe(200);
+    expect((await admin("patch", `/api/v1/admin/sections/${section.body.data.id}`, { title: "Why travel", body: "Clear prices", isEnabled: true })).status).toBe(200);
+    expect((await admin("delete", `/api/v1/admin/sections/${section.body.data.id}`)).status).toBe(200);
+
+    const tripType = await admin("post", "/api/v1/admin/trip-types", { name: `Trek ${stamp}` });
+    expect(tripType.status).toBe(201);
+    expect((await admin("get", "/api/v1/admin/trip-types")).status).toBe(200);
+    expect((await admin("patch", `/api/v1/admin/trip-types/${tripType.body.data.id}`, { name: `Trek plus ${stamp}` })).status).toBe(200);
+    expect((await admin("patch", `/api/v1/admin/trips/${tripId}`, { typeIds: [tripType.body.data.id] })).status).toBe(200);
+    expect((await admin("delete", `/api/v1/admin/trip-types/${tripType.body.data.id}`)).status).toBe(200);
+
+    expect((await admin("patch", `/api/v1/admin/bookings/${bookingId}`, { travellers: [{ fullName: "Asha Rao", email: "asha@example.com" }] })).status).toBe(200);
+    expect((await admin("patch", `/api/v1/admin/bookings/${bookingId}`, {})).status).toBe(400);
+    const bookingPayment = await prisma.payment.findFirst({ where: { bookingId } });
+    if (bookingPayment) {
+      const refund = await admin("post", "/api/v1/admin/refunds", {
+        bookingId,
+        paymentId: bookingPayment.id,
+        amountPaise: 1000,
+        reason: "Guest asked",
+      });
+      expect(refund.status).toBe(201);
+      expect((await admin("get", "/api/v1/admin/refunds")).status).toBe(200);
+      expect((await admin("patch", `/api/v1/admin/refunds/${refund.body.data.id}`, { status: "COMPLETED" })).status).toBe(200);
+      expect((await admin("delete", `/api/v1/admin/refunds/${refund.body.data.id}`)).status).toBe(200);
+    }
+    await prisma.wishlist.upsert({
+      where: { userId_tripId: { userId: travellerId, tripId } },
+      update: {},
+      create: { userId: travellerId, tripId },
+    });
+    expect((await admin("get", "/api/v1/admin/wishlists")).status).toBe(200);
+    expect((await admin("delete", `/api/v1/admin/wishlists/${travellerId}/${tripId}`)).status).toBe(200);
+    const holdBatch = await prisma.departureBatch.findFirst({ where: { tripId } });
+    if (holdBatch) {
+      const hold = await prisma.seatHold.create({
+        data: { bookingId, batchId: holdBatch.id, seats: 1, expiresAt: new Date("2027-01-01") },
+      });
+      expect((await admin("get", "/api/v1/admin/holds")).status).toBe(200);
+      expect((await admin("delete", `/api/v1/admin/holds/${hold.id}`)).status).toBe(200);
+    }
+
     expect((await admin("delete", `/api/v1/admin/notifications/${notificationId}`)).status).toBe(200);
     expect((await admin("delete", `/api/v1/admin/tickets/${ticket.body.data.id}`)).status).toBe(200);
     expect((await admin("delete", `/api/v1/admin/testimonials/${testimonial.body.data.id}`)).status).toBe(200);
@@ -293,6 +400,7 @@ describe("super admin console", () => {
     expect((await admin("delete", `/api/v1/admin/departures/${departure.body.data.id}`)).status).toBe(200);
     expect((await admin("delete", `/api/v1/admin/trips/${tripId}`)).status).toBe(200);
     expect((await admin("delete", `/api/v1/admin/destinations/${destinationId}`)).status).toBe(200);
+    expect((await admin("delete", "/api/v1/admin/destinations/00000000-0000-4000-8000-000000000000")).status).toBe(404);
     expect((await admin("delete", `/api/v1/admin/enquiries/${enquiryId}`)).status).toBe(200);
 
     const published = await prisma.trip.findFirst({ where: { bookings: { some: {} } } });
@@ -301,10 +409,60 @@ describe("super admin console", () => {
       expect(archived.status).toBe(200);
       await prisma.trip.update({ where: { id: published.id }, data: { status: "PUBLISHED" } });
     }
-    const usedDestination = await prisma.destination.findFirst({ where: { trips: { some: {} } } });
-    if (usedDestination) {
-      expect((await admin("delete", `/api/v1/admin/destinations/${usedDestination.id}`)).status).toBe(409);
-    }
+    const cascadeDestination = await admin("post", "/api/v1/admin/destinations", {
+      name: `Cascade Hills ${stamp}`,
+      scope: "DOMESTIC",
+    });
+    const cascadeTrip = await admin("post", "/api/v1/admin/trips", {
+      destinationId: cascadeDestination.body.data.id,
+      title: `Cascade Trip ${stamp}`,
+      summary: "Trip deleted with destination",
+      description: "This trip should disappear with its destination",
+      durationNights: 2,
+      durationDays: 3,
+      startingPricePaise: 1000000,
+      status: "PUBLISHED",
+    });
+    expect(cascadeTrip.body.data.advancePerPersonPaise).toBe(100);
+    const cascadeBatch = await prisma.departureBatch.create({
+      data: {
+        tripId: cascadeTrip.body.data.id,
+        startDate: new Date("2027-07-01T04:00:00.000Z"),
+        endDate: new Date("2027-07-03T04:00:00.000Z"),
+        pickupLocation: "Delhi",
+        capacity: 4,
+        seatsAvailable: 3,
+        status: "OPEN",
+      },
+    });
+    const cascadeBooking = await prisma.booking.create({
+      data: {
+        bookingNumber: `TTDC${stamp}`,
+        userId: travellerId,
+        tripId: cascadeTrip.body.data.id,
+        batchId: cascadeBatch.id,
+        occupancy: "Triple",
+        travellerCount: 1,
+        subtotalPaise: 1000000,
+        totalPaise: 1000000,
+        payableNowPaise: 500000,
+        status: "PENDING_PAYMENT",
+        travellers: { create: { fullName: "Cascade Guest" } },
+        history: { create: { toStatus: "PENDING_PAYMENT", note: "Cascade booking" } },
+        payments: { create: { amountPaise: 500000, status: "CAPTURED", provider: "manual" } },
+      },
+    });
+    await prisma.review.create({
+      data: { userId: travellerId, tripId: cascadeTrip.body.data.id, rating: 5, body: "Cascade review", isPublished: true },
+    });
+    await prisma.wishlist.create({ data: { userId: travellerId, tripId: cascadeTrip.body.data.id } });
+    await prisma.itineraryDay.create({
+      data: { tripId: cascadeTrip.body.data.id, dayNumber: 1, title: "Arrive", description: "Meet the group." },
+    });
+    expect(cascadeBooking.id).toBeTruthy();
+    expect((await admin("delete", `/api/v1/admin/destinations/${cascadeDestination.body.data.id}`)).status).toBe(200);
+    expect(await prisma.trip.findUnique({ where: { id: cascadeTrip.body.data.id } })).toBeNull();
+    expect(await prisma.destination.findUnique({ where: { id: cascadeDestination.body.data.id } })).toBeNull();
     const usedDeparture = await prisma.departureBatch.findFirst({ where: { bookings: { some: {} } } });
     if (usedDeparture) {
       expect((await admin("delete", `/api/v1/admin/departures/${usedDeparture.id}`)).status).toBe(409);
@@ -399,9 +557,11 @@ describe("super admin console", () => {
         status: "PENDING_PAYMENT",
       },
     });
-    expect((await admin("post", `/api/v1/admin/bookings/${booking.id}/payments`, { amountPaise: 900000, note: "Paid in full" })).body.data.status).toBe(
-      "CONFIRMED",
-    );
+    const fullPay = await prisma.payment.create({
+      data: { bookingId: booking.id, amountPaise: 900000, status: "PENDING", provider: "phonepe", providerPaymentId: `FULL${stamp}` },
+    });
+    expect((await admin("post", `/api/v1/admin/bookings/${booking.id}/payments`, { amountPaise: 900000, note: "Paid in full" })).status).toBe(409);
+    expect((await admin("post", `/api/v1/admin/payments/${fullPay.id}/confirm`)).body.data.status).toBe("CONFIRMED");
     expect((await admin("patch", `/api/v1/admin/bookings/${booking.id}`, { status: "CANCELLED" })).status).toBe(200);
     expect((await admin("patch", `/api/v1/admin/bookings/${booking.id}`, { status: "CANCELLED" })).status).toBe(200);
 
@@ -435,7 +595,7 @@ describe("super admin console", () => {
       [() => vi.spyOn(prisma.destination, "findMany").mockRejectedValue(new Error("db")), "get", "/api/v1/admin/destinations"],
       [() => vi.spyOn(prisma.destination, "create").mockRejectedValue(new Error("db")), "post", "/api/v1/admin/destinations", { name: "Fail", scope: "DOMESTIC", summary: "Fail dest", description: "Fail dest" }],
       [() => vi.spyOn(prisma.destination, "update").mockRejectedValue(new Error("db")), "patch", "/api/v1/admin/destinations/x", { summary: "Nope" }],
-      [() => vi.spyOn(prisma.trip, "count").mockRejectedValue(new Error("db")), "delete", "/api/v1/admin/destinations/x"],
+      [() => vi.spyOn(prisma.destination, "findUnique").mockRejectedValue(new Error("db")), "delete", "/api/v1/admin/destinations/x"],
       [() => vi.spyOn(prisma.trip, "findMany").mockRejectedValue(new Error("db")), "get", "/api/v1/admin/trips"],
       [() => vi.spyOn(prisma.trip, "findUnique").mockRejectedValue(new Error("db")), "get", "/api/v1/admin/trips/x"],
       [() => vi.spyOn(prisma.trip, "create").mockRejectedValue(new Error("db")), "post", "/api/v1/admin/trips", { destinationId: "00000000-0000-4000-8000-000000000000", title: "Fail trip", summary: "Fail trip", description: "Fail trip", durationNights: 2, durationDays: 3, startingPricePaise: 1000 }],
@@ -485,10 +645,32 @@ describe("super admin console", () => {
       [() => vi.spyOn(prisma.mediaAsset, "findMany").mockRejectedValue(new Error("db")), "get", "/api/v1/admin/uploads"],
       [() => vi.spyOn(prisma.mediaAsset, "create").mockRejectedValue(new Error("db")), "post", "/api/v1/admin/uploads", { mimeType: "image/png", data: "iVBORw0KGgo=" }],
       [() => vi.spyOn(prisma.mediaAsset, "delete").mockRejectedValue(new Error("db")), "delete", "/api/v1/admin/uploads/x"],
-      [() => vi.spyOn(prisma.payment, "update").mockRejectedValue(new Error("db")), "patch", "/api/v1/admin/payments/x", { status: "FAILED" }],
-      [() => vi.spyOn(prisma.refund, "deleteMany").mockRejectedValue(new Error("db")), "delete", "/api/v1/admin/payments/x"],
+      [() => vi.spyOn(prisma.payment, "findUnique").mockRejectedValue(new Error("db")), "post", "/api/v1/admin/payments/x/confirm"],
+      [() => vi.spyOn(prisma.payment, "findUnique").mockRejectedValue(new Error("db")), "post", "/api/v1/admin/payments/x/reject"],
+      [() => vi.spyOn(prisma.payment, "findUnique").mockRejectedValue(new Error("db")), "patch", "/api/v1/admin/payments/x", { status: "FAILED" }],
+      [() => vi.spyOn(prisma.payment, "findUnique").mockRejectedValue(new Error("db")), "delete", "/api/v1/admin/payments/x"],
       [() => vi.spyOn(prisma.booking, "count").mockRejectedValue(new Error("db")), "delete", "/api/v1/admin/users/x"],
       [() => vi.spyOn(prisma.review, "create").mockRejectedValue(new Error("db")), "post", "/api/v1/admin/reviews", { userId: travellerId, tripId: "00000000-0000-4000-8000-000000000000", rating: 5, body: "Fail review" }],
+      [() => vi.spyOn(prisma.homepageBanner, "findMany").mockRejectedValue(new Error("db")), "get", "/api/v1/admin/banners"],
+      [() => vi.spyOn(prisma.homepageBanner, "create").mockRejectedValue(new Error("db")), "post", "/api/v1/admin/banners", { title: "Fail banner", imageUrl: "/x.jpg" }],
+      [() => vi.spyOn(prisma.homepageBanner, "update").mockRejectedValue(new Error("db")), "patch", "/api/v1/admin/banners/x", { title: "Nope" }],
+      [() => vi.spyOn(prisma.homepageBanner, "delete").mockRejectedValue(new Error("db")), "delete", "/api/v1/admin/banners/x"],
+      [() => vi.spyOn(prisma.homepageSection, "findMany").mockRejectedValue(new Error("db")), "get", "/api/v1/admin/sections"],
+      [() => vi.spyOn(prisma.homepageSection, "create").mockRejectedValue(new Error("db")), "post", "/api/v1/admin/sections", { key: "fail", title: "Fail", body: "Fail body" }],
+      [() => vi.spyOn(prisma.homepageSection, "update").mockRejectedValue(new Error("db")), "patch", "/api/v1/admin/sections/x", { title: "Nope" }],
+      [() => vi.spyOn(prisma.homepageSection, "delete").mockRejectedValue(new Error("db")), "delete", "/api/v1/admin/sections/x"],
+      [() => vi.spyOn(prisma.tripType, "findMany").mockRejectedValue(new Error("db")), "get", "/api/v1/admin/trip-types"],
+      [() => vi.spyOn(prisma.tripType, "create").mockRejectedValue(new Error("db")), "post", "/api/v1/admin/trip-types", { name: "Fail type" }],
+      [() => vi.spyOn(prisma.tripType, "update").mockRejectedValue(new Error("db")), "patch", "/api/v1/admin/trip-types/x", { name: "Nope" }],
+      [() => vi.spyOn(prisma.tripTypeMap, "deleteMany").mockRejectedValue(new Error("db")), "delete", "/api/v1/admin/trip-types/x"],
+      [() => vi.spyOn(prisma.refund, "findMany").mockRejectedValue(new Error("db")), "get", "/api/v1/admin/refunds"],
+      [() => vi.spyOn(prisma.refund, "create").mockRejectedValue(new Error("db")), "post", "/api/v1/admin/refunds", { bookingId: "00000000-0000-4000-8000-000000000000", paymentId: "00000000-0000-4000-8000-000000000001", amountPaise: 1000 }],
+      [() => vi.spyOn(prisma.refund, "update").mockRejectedValue(new Error("db")), "patch", "/api/v1/admin/refunds/x", { status: "COMPLETED" }],
+      [() => vi.spyOn(prisma.refund, "delete").mockRejectedValue(new Error("db")), "delete", "/api/v1/admin/refunds/x"],
+      [() => vi.spyOn(prisma.wishlist, "findMany").mockRejectedValue(new Error("db")), "get", "/api/v1/admin/wishlists"],
+      [() => vi.spyOn(prisma.wishlist, "delete").mockRejectedValue(new Error("db")), "delete", "/api/v1/admin/wishlists/u/t"],
+      [() => vi.spyOn(prisma.seatHold, "findMany").mockRejectedValue(new Error("db")), "get", "/api/v1/admin/holds"],
+      [() => vi.spyOn(prisma.seatHold, "delete").mockRejectedValue(new Error("db")), "delete", "/api/v1/admin/holds/x"],
     ];
     for (const [spy, method, path, body] of spies) {
       spy();

@@ -1,6 +1,9 @@
 import { Router } from "express";
 import argon2 from "argon2";
 import { z } from "zod";
+import { advancePerPersonPaise } from "../../lib/advance.js";
+import { syncBookingAfterPayment } from "../../lib/bookingPayments.js";
+import { bookingHoldsSeats, expireUnpaidBookings, restoreHeldSeats } from "../../lib/expireBookings.js";
 import { loadCmsSettings } from "../../lib/cms.js";
 import { prisma } from "../../lib/prisma.js";
 import { saveUploadedImage } from "../../lib/uploads.js";
@@ -28,6 +31,15 @@ async function assignTripCategories(tripId: string, categoryIds?: string[]) {
   if (!categoryIds.length) return;
   await prisma.tripCategoryMap.createMany({
     data: categoryIds.map((categoryId) => ({ tripId, categoryId })),
+  });
+}
+
+async function assignTripTypes(tripId: string, typeIds?: string[]) {
+  if (!typeIds) return;
+  await prisma.tripTypeMap.deleteMany({ where: { tripId } });
+  if (!typeIds.length) return;
+  await prisma.tripTypeMap.createMany({
+    data: typeIds.map((typeId) => ({ tripId, typeId })),
   });
 }
 
@@ -153,13 +165,16 @@ adminRouter.post("/admin/notifications/read-all", async (req, res, next) => {
 
 adminRouter.get("/admin/bookings", async (_req, res, next) => {
   try {
+    await expireUnpaidBookings();
     const bookings = await prisma.booking.findMany({
       include: {
         user: { select: { fullName: true, email: true, phone: true } },
         trip: { select: { title: true, slug: true } },
         batch: true,
         travellers: true,
-        payments: true,
+        payments: { orderBy: { createdAt: "asc" } },
+        history: { orderBy: { createdAt: "asc" } },
+        hold: true,
       },
       orderBy: { createdAt: "desc" },
     });
@@ -173,39 +188,68 @@ adminRouter.patch("/admin/bookings/:id", async (req, res, next) => {
   try {
     const body = z
       .object({
-        status: z.enum([
-          "PENDING_PAYMENT",
-          "PARTIALLY_PAID",
-          "CONFIRMED",
-          "COMPLETED",
-          "PAYMENT_FAILED",
-          "CANCELLED",
-          "REFUND_PENDING",
-          "REFUNDED",
-        ]),
+        status: z
+          .enum([
+            "PENDING_PAYMENT",
+            "PARTIALLY_PAID",
+            "CONFIRMED",
+            "COMPLETED",
+            "PAYMENT_FAILED",
+            "CANCELLED",
+            "REFUND_PENDING",
+            "REFUNDED",
+          ])
+          .optional(),
         note: z.string().optional(),
+        travellers: z
+          .array(
+            z.object({
+              fullName: z.string().min(2),
+              email: z.string().optional().nullable(),
+              phone: z.string().optional().nullable(),
+              gender: z.string().optional().nullable(),
+              isChild: z.boolean().optional(),
+            }),
+          )
+          .optional(),
       })
       .parse(req.body);
+    if (!body.status && !body.travellers) {
+      return fail(res, 400, "BOOKING_UPDATE_EMPTY", "Send a status or traveller list to update this booking");
+    }
     const booking = await prisma.booking.findUnique({ where: { id: String(req.params.id) } });
     if (!booking) return fail(res, 404, "BOOKING_NOT_FOUND", "Booking not found");
 
     const updated = await prisma.$transaction(async (tx) => {
-      if (body.status === "CANCELLED" && booking.status !== "CANCELLED") {
-        const batch = await tx.departureBatch.update({
-          where: { id: booking.batchId },
-          data: { seatsAvailable: { increment: booking.travellerCount } },
-        });
-        if (batch.status === "SOLD_OUT" && batch.seatsAvailable > 0) {
-          await tx.departureBatch.update({ where: { id: batch.id }, data: { status: "OPEN" } });
+      if (body.status === "CANCELLED" && bookingHoldsSeats(booking.status)) {
+        await tx.seatHold.deleteMany({ where: { bookingId: booking.id } });
+        await restoreHeldSeats(tx, booking.batchId, booking.travellerCount);
+      }
+      if (body.travellers) {
+        await tx.bookingTraveller.deleteMany({ where: { bookingId: booking.id } });
+        if (body.travellers.length) {
+          await tx.bookingTraveller.createMany({
+            data: body.travellers.map((traveller) => ({
+              bookingId: booking.id,
+              fullName: traveller.fullName,
+              email: traveller.email || null,
+              phone: traveller.phone || null,
+              gender: traveller.gender || null,
+              isChild: traveller.isChild ?? false,
+            })),
+          });
         }
       }
       return tx.booking.update({
         where: { id: booking.id },
         data: {
-          status: body.status,
-          history: { create: { fromStatus: booking.status, toStatus: body.status, note: body.note ?? "Updated by Super Admin" } },
+          ...(body.status ? { status: body.status } : {}),
+          ...(body.travellers ? { travellerCount: body.travellers.length || booking.travellerCount } : {}),
+          ...(body.status
+            ? { history: { create: { fromStatus: booking.status, toStatus: body.status, note: body.note ?? "Updated by Super Admin" } } }
+            : {}),
         },
-        include: { trip: true, batch: true, user: true, payments: true },
+        include: { trip: true, batch: true, user: true, payments: true, travellers: true },
       });
     });
     await audit(req.user!.id, "booking.update", "Booking", booking.id, body);
@@ -217,23 +261,10 @@ adminRouter.patch("/admin/bookings/:id", async (req, res, next) => {
 
 adminRouter.post("/admin/bookings/:id/payments", async (req, res, next) => {
   try {
-    const body = z.object({ amountPaise: z.number().int().positive(), note: z.string().optional() }).parse(req.body);
+    z.object({ amountPaise: z.number().int().positive(), note: z.string().optional() }).parse(req.body);
     const booking = await prisma.booking.findUnique({ where: { id: String(req.params.id) } });
     if (!booking) return fail(res, 404, "BOOKING_NOT_FOUND", "Booking not found");
-    const amountPaid = booking.amountPaidPaise + body.amountPaise;
-    const status = amountPaid >= booking.totalPaise ? "CONFIRMED" : "PARTIALLY_PAID";
-    const updated = await prisma.booking.update({
-      where: { id: booking.id },
-      data: {
-        amountPaidPaise: amountPaid,
-        status,
-        payments: { create: { amountPaise: body.amountPaise, status: "CAPTURED", provider: "manual" } },
-        history: { create: { fromStatus: booking.status, toStatus: status, note: body.note ?? "Payment recorded by Super Admin" } },
-      },
-      include: { payments: true, trip: true, user: true },
-    });
-    await audit(req.user!.id, "payment.record", "Booking", booking.id, body);
-    return ok(res, updated);
+    return fail(res, 409, "PAYMENT_LOCKED", "Payment details cannot be added by hand. Ask the traveller to submit the UPI reference, then confirm it.");
   } catch (error) {
     next(error);
   }
@@ -242,7 +273,15 @@ adminRouter.post("/admin/bookings/:id/payments", async (req, res, next) => {
 adminRouter.get("/admin/payments", async (_req, res, next) => {
   try {
     const payments = await prisma.payment.findMany({
-      include: { booking: { include: { user: { select: { fullName: true, email: true } }, trip: { select: { title: true } } } } },
+      include: {
+        booking: {
+          include: {
+            user: { select: { fullName: true, email: true, phone: true } },
+            trip: { select: { title: true } },
+            travellers: { select: { fullName: true, phone: true } },
+          },
+        },
+      },
       orderBy: { createdAt: "desc" },
     });
     return ok(res, payments);
@@ -251,12 +290,75 @@ adminRouter.get("/admin/payments", async (_req, res, next) => {
   }
 });
 
+adminRouter.post("/admin/payments/:id/confirm", async (req, res, next) => {
+  try {
+    const payment = await prisma.payment.findUnique({ where: { id: String(req.params.id) } });
+    if (!payment) return fail(res, 404, "PAYMENT_NOT_FOUND", "Payment not found");
+    if (payment.status === "CAPTURED") {
+      const booking = await prisma.booking.findUnique({
+        where: { id: payment.bookingId },
+        include: { payments: true, trip: true, user: true, travellers: true, batch: true },
+      });
+      return ok(res, booking);
+    }
+    if (payment.status !== "PENDING") return fail(res, 409, "PAYMENT_NOT_PENDING", "Only a waiting payment can be confirmed");
+    const booking = await prisma.booking.findUnique({ where: { id: payment.bookingId } });
+    if (!booking) return fail(res, 404, "BOOKING_NOT_FOUND", "Booking not found");
+    if (["CANCELLED", "EXPIRED", "REFUNDED"].includes(booking.status)) {
+      return fail(res, 409, "BOOKING_CLOSED", "This booking is closed. Mark the payment as not received if the money did not come in.");
+    }
+    const updated = await prisma.$transaction(async (tx) => {
+      await tx.payment.update({ where: { id: payment.id }, data: { status: "CAPTURED" } });
+      return syncBookingAfterPayment(tx, payment.bookingId, "Payment confirmed by Super Admin");
+    });
+    await prisma.notification.create({
+      data: {
+        userId: updated.userId,
+        title: "Payment received",
+        body: `${updated.bookingNumber}: Super Admin confirmed ${payment.providerPaymentId || "your payment"}. Received ₹${(updated.amountPaidPaise / 100).toFixed(2)}.`,
+      },
+    });
+    await audit(req.user!.id, "payment.confirm", "Payment", payment.id);
+    return ok(res, updated);
+  } catch (error) {
+    next(error);
+  }
+});
+
+adminRouter.post("/admin/payments/:id/reject", async (req, res, next) => {
+  try {
+    const payment = await prisma.payment.findUnique({ where: { id: String(req.params.id) } });
+    if (!payment) return fail(res, 404, "PAYMENT_NOT_FOUND", "Payment not found");
+    if (payment.status !== "PENDING") return fail(res, 409, "PAYMENT_NOT_PENDING", "Only a waiting payment can be marked as not received");
+    const booking = await prisma.booking.findUniqueOrThrow({ where: { id: payment.bookingId } });
+    const updated = await prisma.payment.update({ where: { id: payment.id }, data: { status: "FAILED" } });
+    await prisma.bookingStatusHistory.create({
+      data: {
+        bookingId: payment.bookingId,
+        toStatus: booking.status,
+        note: "Payment not received. Super Admin asked the traveller to pay again.",
+      },
+    });
+    await prisma.notification.create({
+      data: {
+        userId: booking.userId,
+        title: "Payment not received",
+        body: `${booking.bookingNumber}: Super Admin could not find ${payment.providerPaymentId || "this payment"}. Please pay again.`,
+      },
+    });
+    await audit(req.user!.id, "payment.reject", "Payment", payment.id);
+    return ok(res, updated);
+  } catch (error) {
+    next(error);
+  }
+});
+
 adminRouter.patch("/admin/payments/:id", async (req, res, next) => {
   try {
-    const body = z.object({ status: z.enum(["CREATED", "PENDING", "AUTHORIZED", "CAPTURED", "FAILED", "REFUNDED"]) }).parse(req.body);
-    const payment = await prisma.payment.update({ where: { id: String(req.params.id) }, data: { status: body.status } });
-    await audit(req.user!.id, "payment.update", "Payment", payment.id, body);
-    return ok(res, payment);
+    z.object({ status: z.enum(["CREATED", "PENDING", "AUTHORIZED", "CAPTURED", "FAILED", "REFUNDED"]) }).parse(req.body);
+    const payment = await prisma.payment.findUnique({ where: { id: String(req.params.id) } });
+    if (!payment) return fail(res, 404, "PAYMENT_NOT_FOUND", "Payment not found");
+    return fail(res, 409, "PAYMENT_LOCKED", "Payment details cannot be edited. Confirm whether the payment was received.");
   } catch (error) {
     next(error);
   }
@@ -264,10 +366,9 @@ adminRouter.patch("/admin/payments/:id", async (req, res, next) => {
 
 adminRouter.delete("/admin/payments/:id", async (req, res, next) => {
   try {
-    await prisma.refund.deleteMany({ where: { paymentId: String(req.params.id) } });
-    await prisma.payment.delete({ where: { id: String(req.params.id) } });
-    await audit(req.user!.id, "payment.delete", "Payment", String(req.params.id));
-    return ok(res, { id: String(req.params.id) });
+    const payment = await prisma.payment.findUnique({ where: { id: String(req.params.id) } });
+    if (!payment) return fail(res, 404, "PAYMENT_NOT_FOUND", "Payment not found");
+    return fail(res, 409, "PAYMENT_LOCKED", "Payment details cannot be deleted. Confirm whether the payment was received.");
   } catch (error) {
     next(error);
   }
@@ -383,7 +484,13 @@ adminRouter.delete("/admin/users/:id", async (req, res, next) => {
 
 adminRouter.get("/admin/destinations", async (_req, res, next) => {
   try {
-    return ok(res, await prisma.destination.findMany({ orderBy: { name: "asc" } }));
+    return ok(
+      res,
+      await prisma.destination.findMany({
+        include: { images: { orderBy: { sortOrder: "asc" } } },
+        orderBy: { name: "asc" },
+      }),
+    );
   } catch (error) {
     next(error);
   }
@@ -394,23 +501,53 @@ const destinationSchema = z.object({
   slug: z.string().min(2).optional(),
   scope: z.enum(["DOMESTIC", "INTERNATIONAL"]),
   region: z.string().optional(),
-  summary: z.string().min(4),
-  description: z.string().min(4),
+  summary: z.string().min(4).optional(),
+  description: z.string().min(4).optional(),
   bestTimeToVisit: z.string().optional().nullable(),
   heroImageUrl: z.string().optional().nullable(),
   seoTitle: z.string().optional().nullable(),
   seoDescription: z.string().optional().nullable(),
   isPublished: z.boolean().optional(),
+  images: z.array(z.string().min(1)).max(5).optional(),
 });
+
+function destinationImageUrls(images?: string[]) {
+  return [...new Set((images ?? []).map((url) => url.trim()).filter(Boolean))];
+}
+
+async function replaceDestinationImages(destinationId: string, images: string[]) {
+  await prisma.destinationImage.deleteMany({ where: { destinationId } });
+  if (!images.length) return;
+  await prisma.destinationImage.createMany({
+    data: images.map((url, sortOrder) => ({ destinationId, url, sortOrder })),
+  });
+}
 
 adminRouter.post("/admin/destinations", async (req, res, next) => {
   try {
-    const body = destinationSchema.parse(req.body);
+    const { images, ...body } = destinationSchema.parse(req.body);
+    const urls = destinationImageUrls(images);
     const destination = await prisma.destination.create({
-      data: { ...body, slug: body.slug || slugify(body.name), isPublished: body.isPublished ?? true },
+      data: {
+        ...body,
+        slug: body.slug || slugify(body.name),
+        summary: body.summary || `${body.name} journeys`,
+        description: body.description || `Trips to ${body.name}`,
+        heroImageUrl: body.heroImageUrl || urls[0] || null,
+        isPublished: body.isPublished ?? true,
+      },
     });
+    if (urls.length) await replaceDestinationImages(destination.id, urls);
     await audit(req.user!.id, "destination.create", "Destination", destination.id);
-    return ok(res, destination, undefined, 201);
+    return ok(
+      res,
+      await prisma.destination.findUniqueOrThrow({
+        where: { id: destination.id },
+        include: { images: { orderBy: { sortOrder: "asc" } } },
+      }),
+      undefined,
+      201,
+    );
   } catch (error) {
     next(error);
   }
@@ -418,8 +555,21 @@ adminRouter.post("/admin/destinations", async (req, res, next) => {
 
 adminRouter.patch("/admin/destinations/:id", async (req, res, next) => {
   try {
-    const body = destinationSchema.partial().parse(req.body);
-    const destination = await prisma.destination.update({ where: { id: String(req.params.id) }, data: body });
+    const { images, ...body } = destinationSchema.partial().parse(req.body);
+    const destinationId = String(req.params.id);
+    const urls = images ? destinationImageUrls(images) : undefined;
+    await prisma.destination.update({
+      where: { id: destinationId },
+      data: {
+        ...body,
+        ...(urls ? { heroImageUrl: body.heroImageUrl === undefined ? urls[0] || null : body.heroImageUrl } : {}),
+      },
+    });
+    if (urls) await replaceDestinationImages(destinationId, urls);
+    const destination = await prisma.destination.findUniqueOrThrow({
+      where: { id: destinationId },
+      include: { images: { orderBy: { sortOrder: "asc" } } },
+    });
     await audit(req.user!.id, "destination.update", "Destination", destination.id);
     return ok(res, destination);
   } catch (error) {
@@ -427,14 +577,36 @@ adminRouter.patch("/admin/destinations/:id", async (req, res, next) => {
   }
 });
 
+async function deleteTripCompletely(tripId: string) {
+  const bookings = await prisma.booking.findMany({ where: { tripId }, select: { id: true } });
+  const bookingIds = bookings.map((booking) => booking.id);
+  if (bookingIds.length) {
+    await prisma.refund.deleteMany({ where: { bookingId: { in: bookingIds } } });
+    await prisma.invoice.deleteMany({ where: { bookingId: { in: bookingIds } } });
+    await prisma.payment.deleteMany({ where: { bookingId: { in: bookingIds } } });
+    await prisma.bookingStatusHistory.deleteMany({ where: { bookingId: { in: bookingIds } } });
+    await prisma.bookingTraveller.deleteMany({ where: { bookingId: { in: bookingIds } } });
+    await prisma.seatHold.deleteMany({ where: { bookingId: { in: bookingIds } } });
+    await prisma.booking.deleteMany({ where: { id: { in: bookingIds } } });
+  }
+  await prisma.review.deleteMany({ where: { tripId } });
+  await prisma.wishlist.deleteMany({ where: { tripId } });
+  await prisma.trip.delete({ where: { id: tripId } });
+}
+
 adminRouter.delete("/admin/destinations/:id", async (req, res, next) => {
   try {
-    const trips = await prisma.trip.count({ where: { destinationId: String(req.params.id) } });
-    if (trips) return fail(res, 409, "DESTINATION_IN_USE", "Move or delete trips in this destination first");
-    await prisma.blog.updateMany({ where: { destinationId: String(req.params.id) }, data: { destinationId: null } });
-    await prisma.destination.delete({ where: { id: String(req.params.id) } });
-    await audit(req.user!.id, "destination.delete", "Destination", String(req.params.id));
-    return ok(res, { id: String(req.params.id) });
+    const destinationId = String(req.params.id);
+    const destination = await prisma.destination.findUnique({ where: { id: destinationId }, select: { id: true } });
+    if (!destination) return fail(res, 404, "DESTINATION_NOT_FOUND", "Destination not found");
+    const trips = await prisma.trip.findMany({ where: { destinationId }, select: { id: true } });
+    for (const trip of trips) {
+      await deleteTripCompletely(trip.id);
+    }
+    await prisma.blog.updateMany({ where: { destinationId }, data: { destinationId: null } });
+    await prisma.destination.delete({ where: { id: destinationId } });
+    await audit(req.user!.id, "destination.delete", "Destination", destinationId, { deletedTrips: trips.length });
+    return ok(res, { id: destinationId, deletedTrips: trips.length });
   } catch (error) {
     next(error);
   }
@@ -459,6 +631,7 @@ adminRouter.get("/admin/trips/:id", async (req, res, next) => {
       include: {
         destination: true,
         categories: { include: { category: true } },
+        types: { include: { type: true } },
         itinerary: { orderBy: { dayNumber: "asc" } },
         inclusions: true,
         exclusions: true,
@@ -502,20 +675,23 @@ const tripSchema = z.object({
   seoTitle: z.string().optional().nullable(),
   seoDescription: z.string().optional().nullable(),
   categoryIds: z.array(z.string().uuid()).optional(),
+  typeIds: z.array(z.string().uuid()).optional(),
 });
 
 adminRouter.post("/admin/trips", async (req, res, next) => {
   try {
-    const { categoryIds, ...body } = tripSchema.parse(req.body);
+    const { categoryIds, typeIds, ...body } = tripSchema.parse(req.body);
     const trip = await prisma.trip.create({
       data: {
         ...body,
         slug: body.slug || slugify(body.title),
         highlights: body.highlights ?? [],
         status: body.status ?? "DRAFT",
+        advancePerPersonPaise: advancePerPersonPaise(),
       },
     });
     await assignTripCategories(trip.id, categoryIds);
+    await assignTripTypes(trip.id, typeIds);
     await audit(req.user!.id, "trip.create", "Trip", trip.id);
     return ok(res, trip, undefined, 201);
   } catch (error) {
@@ -525,9 +701,16 @@ adminRouter.post("/admin/trips", async (req, res, next) => {
 
 adminRouter.patch("/admin/trips/:id", async (req, res, next) => {
   try {
-    const { categoryIds, ...body } = tripSchema.partial().parse(req.body);
-    const trip = await prisma.trip.update({ where: { id: String(req.params.id) }, data: body });
+    const { categoryIds, typeIds, ...body } = tripSchema.partial().parse(req.body);
+    const trip = await prisma.trip.update({
+      where: { id: String(req.params.id) },
+      data: {
+        ...body,
+        ...(body.startingPricePaise ? { advancePerPersonPaise: advancePerPersonPaise() } : {}),
+      },
+    });
     await assignTripCategories(trip.id, categoryIds);
+    await assignTripTypes(trip.id, typeIds);
     await audit(req.user!.id, "trip.update", "Trip", trip.id);
     return ok(res, trip);
   } catch (error) {
@@ -1260,6 +1443,304 @@ adminRouter.get("/admin/audit", async (_req, res, next) => {
         take: 200,
       }),
     );
+  } catch (error) {
+    next(error);
+  }
+});
+
+adminRouter.get("/admin/banners", async (_req, res, next) => {
+  try {
+    return ok(res, await prisma.homepageBanner.findMany({ orderBy: { sortOrder: "asc" } }));
+  } catch (error) {
+    next(error);
+  }
+});
+
+adminRouter.post("/admin/banners", async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        title: z.string().min(2),
+        subtitle: z.string().optional().nullable(),
+        imageUrl: z.string().min(1),
+        ctaLabel: z.string().optional().nullable(),
+        ctaHref: z.string().optional().nullable(),
+        isEnabled: z.boolean().optional(),
+        sortOrder: z.number().int().optional(),
+      })
+      .parse(req.body);
+    const banner = await prisma.homepageBanner.create({ data: { ...body, isEnabled: body.isEnabled ?? true } });
+    await audit(req.user!.id, "banner.create", "HomepageBanner", banner.id);
+    return ok(res, banner, undefined, 201);
+  } catch (error) {
+    next(error);
+  }
+});
+
+adminRouter.patch("/admin/banners/:id", async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        title: z.string().min(2).optional(),
+        subtitle: z.string().optional().nullable(),
+        imageUrl: z.string().min(1).optional(),
+        ctaLabel: z.string().optional().nullable(),
+        ctaHref: z.string().optional().nullable(),
+        isEnabled: z.boolean().optional(),
+        sortOrder: z.number().int().optional(),
+      })
+      .parse(req.body);
+    const banner = await prisma.homepageBanner.update({ where: { id: String(req.params.id) }, data: body });
+    await audit(req.user!.id, "banner.update", "HomepageBanner", banner.id);
+    return ok(res, banner);
+  } catch (error) {
+    next(error);
+  }
+});
+
+adminRouter.delete("/admin/banners/:id", async (req, res, next) => {
+  try {
+    await prisma.homepageBanner.delete({ where: { id: String(req.params.id) } });
+    await audit(req.user!.id, "banner.delete", "HomepageBanner", String(req.params.id));
+    return ok(res, { id: String(req.params.id) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+adminRouter.get("/admin/sections", async (_req, res, next) => {
+  try {
+    return ok(res, await prisma.homepageSection.findMany({ orderBy: { sortOrder: "asc" } }));
+  } catch (error) {
+    next(error);
+  }
+});
+
+adminRouter.post("/admin/sections", async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        key: z.string().min(2),
+        title: z.string().min(2),
+        body: z.string().min(2),
+        isEnabled: z.boolean().optional(),
+        sortOrder: z.number().int().optional(),
+      })
+      .parse(req.body);
+    const section = await prisma.homepageSection.create({
+      data: {
+        key: slugify(body.key),
+        title: body.title,
+        payload: { body: body.body },
+        isEnabled: body.isEnabled ?? true,
+        sortOrder: body.sortOrder ?? 0,
+      },
+    });
+    await audit(req.user!.id, "section.create", "HomepageSection", section.id);
+    return ok(res, section, undefined, 201);
+  } catch (error) {
+    next(error);
+  }
+});
+
+adminRouter.patch("/admin/sections/:id", async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        key: z.string().min(2).optional(),
+        title: z.string().min(2).optional(),
+        body: z.string().min(2).optional(),
+        isEnabled: z.boolean().optional(),
+        sortOrder: z.number().int().optional(),
+      })
+      .parse(req.body);
+    const section = await prisma.homepageSection.update({
+      where: { id: String(req.params.id) },
+      data: {
+        ...(body.key ? { key: slugify(body.key) } : {}),
+        ...(body.title ? { title: body.title } : {}),
+        ...(body.body ? { payload: { body: body.body } } : {}),
+        ...(body.isEnabled === undefined ? {} : { isEnabled: body.isEnabled }),
+        ...(body.sortOrder === undefined ? {} : { sortOrder: body.sortOrder }),
+      },
+    });
+    await audit(req.user!.id, "section.update", "HomepageSection", section.id);
+    return ok(res, section);
+  } catch (error) {
+    next(error);
+  }
+});
+
+adminRouter.delete("/admin/sections/:id", async (req, res, next) => {
+  try {
+    await prisma.homepageSection.delete({ where: { id: String(req.params.id) } });
+    await audit(req.user!.id, "section.delete", "HomepageSection", String(req.params.id));
+    return ok(res, { id: String(req.params.id) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+adminRouter.get("/admin/trip-types", async (_req, res, next) => {
+  try {
+    return ok(res, await prisma.tripType.findMany({ orderBy: { name: "asc" } }));
+  } catch (error) {
+    next(error);
+  }
+});
+
+adminRouter.post("/admin/trip-types", async (req, res, next) => {
+  try {
+    const body = z.object({ name: z.string().min(2), slug: z.string().min(2).optional() }).parse(req.body);
+    const type = await prisma.tripType.create({ data: { name: body.name, slug: body.slug || slugify(body.name) } });
+    await audit(req.user!.id, "tripType.create", "TripType", type.id);
+    return ok(res, type, undefined, 201);
+  } catch (error) {
+    next(error);
+  }
+});
+
+adminRouter.patch("/admin/trip-types/:id", async (req, res, next) => {
+  try {
+    const body = z.object({ name: z.string().min(2).optional(), slug: z.string().min(2).optional() }).parse(req.body);
+    const type = await prisma.tripType.update({
+      where: { id: String(req.params.id) },
+      data: { ...body, ...(body.name && !body.slug ? { slug: slugify(body.name) } : {}) },
+    });
+    await audit(req.user!.id, "tripType.update", "TripType", type.id);
+    return ok(res, type);
+  } catch (error) {
+    next(error);
+  }
+});
+
+adminRouter.delete("/admin/trip-types/:id", async (req, res, next) => {
+  try {
+    await prisma.tripTypeMap.deleteMany({ where: { typeId: String(req.params.id) } });
+    await prisma.tripType.delete({ where: { id: String(req.params.id) } });
+    await audit(req.user!.id, "tripType.delete", "TripType", String(req.params.id));
+    return ok(res, { id: String(req.params.id) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+adminRouter.get("/admin/refunds", async (_req, res, next) => {
+  try {
+    return ok(
+      res,
+      await prisma.refund.findMany({
+        include: {
+          booking: { select: { bookingNumber: true, user: { select: { fullName: true, email: true } }, trip: { select: { title: true } } } },
+          payment: { select: { amountPaise: true, status: true } },
+        },
+        orderBy: { createdAt: "desc" },
+      }),
+    );
+  } catch (error) {
+    next(error);
+  }
+});
+
+adminRouter.post("/admin/refunds", async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        bookingId: z.string().uuid(),
+        paymentId: z.string().uuid(),
+        amountPaise: z.number().int().positive(),
+        reason: z.string().optional(),
+        status: z.string().min(2).optional(),
+      })
+      .parse(req.body);
+    const refund = await prisma.refund.create({
+      data: { ...body, status: body.status ?? "PENDING" },
+    });
+    await audit(req.user!.id, "refund.create", "Refund", refund.id);
+    return ok(res, refund, undefined, 201);
+  } catch (error) {
+    next(error);
+  }
+});
+
+adminRouter.patch("/admin/refunds/:id", async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        amountPaise: z.number().int().positive().optional(),
+        reason: z.string().optional().nullable(),
+        status: z.string().min(2).optional(),
+      })
+      .parse(req.body);
+    const refund = await prisma.refund.update({ where: { id: String(req.params.id) }, data: body });
+    await audit(req.user!.id, "refund.update", "Refund", refund.id);
+    return ok(res, refund);
+  } catch (error) {
+    next(error);
+  }
+});
+
+adminRouter.delete("/admin/refunds/:id", async (req, res, next) => {
+  try {
+    await prisma.refund.delete({ where: { id: String(req.params.id) } });
+    await audit(req.user!.id, "refund.delete", "Refund", String(req.params.id));
+    return ok(res, { id: String(req.params.id) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+adminRouter.get("/admin/wishlists", async (_req, res, next) => {
+  try {
+    return ok(
+      res,
+      await prisma.wishlist.findMany({
+        include: {
+          user: { select: { fullName: true, email: true } },
+          trip: { select: { title: true, slug: true } },
+        },
+        orderBy: { createdAt: "desc" },
+      }),
+    );
+  } catch (error) {
+    next(error);
+  }
+});
+
+adminRouter.delete("/admin/wishlists/:userId/:tripId", async (req, res, next) => {
+  try {
+    const userId = String(req.params.userId);
+    const tripId = String(req.params.tripId);
+    await prisma.wishlist.delete({ where: { userId_tripId: { userId, tripId } } });
+    await audit(req.user!.id, "wishlist.delete", "Wishlist", `${userId}:${tripId}`);
+    return ok(res, { userId, tripId });
+  } catch (error) {
+    next(error);
+  }
+});
+
+adminRouter.get("/admin/holds", async (_req, res, next) => {
+  try {
+    return ok(
+      res,
+      await prisma.seatHold.findMany({
+        include: {
+          booking: { select: { bookingNumber: true, status: true, user: { select: { fullName: true } } } },
+          batch: { select: { startDate: true, trip: { select: { title: true } } } },
+        },
+        orderBy: { expiresAt: "asc" },
+      }),
+    );
+  } catch (error) {
+    next(error);
+  }
+});
+
+adminRouter.delete("/admin/holds/:id", async (req, res, next) => {
+  try {
+    await prisma.seatHold.delete({ where: { id: String(req.params.id) } });
+    await audit(req.user!.id, "hold.delete", "SeatHold", String(req.params.id));
+    return ok(res, { id: String(req.params.id) });
   } catch (error) {
     next(error);
   }

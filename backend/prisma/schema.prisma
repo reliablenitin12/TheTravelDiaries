@@ -187,8 +187,20 @@ model Destination {
   updatedAt       DateTime         @updatedAt
   trips           Trip[]
   blogs           Blog[]
+  images          DestinationImage[]
 
   @@index([scope, isPublished])
+}
+
+model DestinationImage {
+  id            String      @id @default(uuid())
+  destinationId String
+  url           String
+  alt           String?
+  sortOrder     Int         @default(0)
+  destination   Destination @relation(fields: [destinationId], references: [id], onDelete: Cascade)
+
+  @@index([destinationId])
 }
 
 model TripCategory {

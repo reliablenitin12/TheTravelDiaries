@@ -13,7 +13,7 @@ export function TripCardView({ trip }: { trip: TripCard }) {
 
   return (
     <motion.div whileHover={reduce ? undefined : { y: -6 }} transition={{ duration: 0.25 }}>
-    <Link to={`/trips/${trip.slug}`} className="group block overflow-hidden bg-white shadow-sm transition hover:shadow-lg">
+    <Link to={`/trips/${trip.slug}`} className="site-card group block overflow-hidden transition hover:shadow-lg">
       <div className="relative h-52 overflow-hidden bg-mist">
         {trip.heroImageUrl && (
           <img
@@ -23,13 +23,13 @@ export function TripCardView({ trip }: { trip: TripCard }) {
           />
         )}
         {trip.badge && (
-          <span className="absolute left-3 top-3 bg-sand px-2 py-1 text-xs font-medium text-navy">{trip.badge}</span>
+          <span className="chip absolute left-3 top-3 bg-sand text-navy">{trip.badge}</span>
         )}
         {save > 0 && (
-          <span className="absolute right-3 top-3 bg-navy/80 px-2 py-1 text-xs text-white">Save {formatInr(save)}</span>
+          <span className="chip absolute right-3 top-3 bg-navy/80 text-white">Save {formatInr(save)}</span>
         )}
       </div>
-      <div className="border border-t-0 border-slate-200 p-4">
+      <div className="p-4">
         <p className="text-xs tracking-[0.16em] text-ocean uppercase">{trip.destination.name}</p>
         <h3 className="mt-2 text-lg leading-snug">{trip.title}</h3>
         <p className="mt-2 text-sm text-slate-500">

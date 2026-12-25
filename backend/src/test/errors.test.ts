@@ -18,6 +18,7 @@ describe("dependency and persistence failures", () => {
 
     vi.spyOn(prisma.tripCategory, "findMany").mockRejectedValue(new Error("db"));
     expect((await request(app).get("/api/v1/categories")).status).toBe(500);
+    expect((await request(app).get("/api/v1/catalog/filters")).status).toBe(500);
 
     vi.spyOn(prisma.destination, "findMany").mockRejectedValue(new Error("db"));
     expect((await request(app).get("/api/v1/destinations")).status).toBe(500);
@@ -128,7 +129,8 @@ describe("dependency and persistence failures", () => {
     expect((await request(app).get("/api/v1/me/bookings").set("Authorization", `Bearer ${liveToken}`)).status).toBe(500);
     vi.spyOn(prisma.booking, "findFirst").mockRejectedValue(new Error("db"));
     expect((await request(app).get("/api/v1/me/bookings/abc").set("Authorization", `Bearer ${liveToken}`)).status).toBe(500);
-    expect((await request(app).post("/api/v1/bookings/abc/pay-advance").set("Authorization", `Bearer ${liveToken}`)).status).toBe(500);
+    expect((await request(app).post("/api/v1/bookings/abc/pay-advance").set("Authorization", `Bearer ${liveToken}`).send({ provider: "phonepe", upiReference: "UPI123456" })).status).toBe(500);
+    expect((await request(app).get("/api/v1/bookings/abc/payment").set("Authorization", `Bearer ${liveToken}`)).status).toBe(500);
     expect((await request(app).post("/api/v1/bookings/abc/coupon").set("Authorization", `Bearer ${liveToken}`).send({ code: "TTD500" })).status).toBe(500);
     expect((await request(app).post("/api/v1/me/bookings/abc/cancel").set("Authorization", `Bearer ${liveToken}`)).status).toBe(500);
 

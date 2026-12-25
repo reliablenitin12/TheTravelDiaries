@@ -16,8 +16,8 @@ export function SiteLayout() {
         <Outlet />
       </PageFade>
       <SiteFooter
-        phone={settings.data?.phone ?? "9103369258"}
-        email={settings.data?.email ?? "workwiththetraveldiaries@gmail.com"}
+        phone={settings.data?.phone}
+        email={settings.data?.email}
         brandName={settings.data?.brandName}
         tagline={settings.data?.tagline}
         ownerName={settings.data?.ownerName}

@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { SiteField } from "../components/forms/SiteField";
 import { notifyError, notifySuccess } from "../lib/notify";
 import { submitEnquiry } from "../services/api";
 
@@ -19,12 +20,30 @@ export function EnquiryPage({
     event.preventDefault();
     setError("");
     const form = new FormData(event.currentTarget);
+    const name = String(form.get("name") || "").trim();
+    const email = String(form.get("email") || "").trim();
+    const phone = String(form.get("phone") || "").trim();
+    if (name.length < 2) {
+      setError("Enter your name. Example: Asha Rao");
+      notifyError("Enter your name.");
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setError("Enter a valid email. Example: asha@email.com");
+      notifyError("Enter a valid email.");
+      return;
+    }
+    if (!/^[6-9]\d{9}$/.test(phone)) {
+      setError("Enter a 10-digit Indian mobile number. Example: 9876543210");
+      notifyError("Enter a valid mobile number.");
+      return;
+    }
     try {
       await submitEnquiry({
         type,
-        name: String(form.get("name")),
-        email: String(form.get("email")),
-        phone: String(form.get("phone")),
+        name,
+        email,
+        phone,
         destination: String(form.get("destination") || ""),
         message: String(form.get("message") || ""),
         payload: {
@@ -43,23 +62,39 @@ export function EnquiryPage({
   }
 
   return (
-    <main className="mx-auto max-w-3xl px-5 py-10">
+    <main className="site-wrap py-10">
       <h1 className="font-[family-name:var(--font-display)] text-4xl">{title}</h1>
       <p className="mt-3 text-slate-600">{intro}</p>
-      <form key={formKey} onSubmit={onSubmit} className="mt-8 space-y-3 border bg-white p-5">
-        <input name="name" required placeholder="Name" className="w-full border px-3 py-2" />
-        <input name="email" type="email" required placeholder="Email" className="w-full border px-3 py-2" />
-        <input name="phone" required placeholder="Mobile" className="w-full border px-3 py-2" />
-        <input name="destination" placeholder="Destination" className="w-full border px-3 py-2" />
+      <form key={formKey} onSubmit={onSubmit} className="site-card mt-8 space-y-4 p-5">
+        <SiteField label="Name" required>
+          <input name="name" required minLength={2} placeholder="Name" className="input" />
+        </SiteField>
+        <SiteField label="Email" required>
+          <input name="email" type="email" required placeholder="Email" className="input" />
+        </SiteField>
+        <SiteField label="Mobile" required hint="10-digit Indian mobile number">
+          <input name="phone" required inputMode="tel" pattern="[6-9][0-9]{9}" placeholder="Mobile" className="input" />
+        </SiteField>
+        <SiteField label="Destination">
+          <input name="destination" placeholder="Destination" className="input" />
+        </SiteField>
         {type !== "CONTACT" && (
           <>
-            <input name="dates" placeholder="Travel dates" className="w-full border px-3 py-2" />
-            <input name="travellers" placeholder="Number of travellers" className="w-full border px-3 py-2" />
-            <input name="budget" placeholder="Budget" className="w-full border px-3 py-2" />
+            <SiteField label="Travel dates">
+              <input name="dates" placeholder="Travel dates" className="input" />
+            </SiteField>
+            <SiteField label="Travellers">
+              <input name="travellers" placeholder="Number of travellers" className="input" />
+            </SiteField>
+            <SiteField label="Budget">
+              <input name="budget" placeholder="Budget" className="input" />
+            </SiteField>
           </>
         )}
-        <textarea name="message" placeholder="Tell us what you need" className="w-full border px-3 py-2" rows={4} />
-        <button type="submit" className="bg-ocean px-5 py-3 text-white">Send enquiry</button>
+        <SiteField label="Message">
+          <textarea name="message" placeholder="Tell us what you need" className="input" rows={4} />
+        </SiteField>
+        <button type="submit" className="btn btn-primary">Send enquiry</button>
         {status && <p className="text-sm text-ocean">{status}</p>}
         {error && <p className="text-sm text-red-700">{error}</p>}
       </form>

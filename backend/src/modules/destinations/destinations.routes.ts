@@ -19,6 +19,7 @@ destinationsRouter.get("/destinations", async (_req, res, next) => {
         summary: true,
         heroImageUrl: true,
         bestTimeToVisit: true,
+        images: { orderBy: { sortOrder: "asc" } },
       },
     });
     return ok(res, destinations, { total: destinations.length });
@@ -32,6 +33,7 @@ destinationsRouter.get("/destinations/:slug", async (req, res, next) => {
     const destination = await prisma.destination.findFirst({
       where: { slug: String(req.params.slug), isPublished: true },
       include: {
+        images: { orderBy: { sortOrder: "asc" } },
         trips: {
           where: { status: "PUBLISHED" },
           include: {

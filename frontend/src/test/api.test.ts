@@ -37,6 +37,8 @@ describe("api client", () => {
     await api.getPublicSettings();
     await api.getHome();
     await api.getTrips({ q: "Kashmir" });
+    await api.getCategories();
+    await api.getCatalogFilters();
     await api.getTrip("kashmir-winter-journey");
     await api.getDestinations();
     await api.getDestination("kashmir");
@@ -55,7 +57,9 @@ describe("api client", () => {
     await api.exchangeOAuth("abcdefghijklmnopqrstuvwxyz");
     await api.quoteBooking({ tripId: "t", batchId: "b", occupancy: "Triple", travellerCount: 1 });
     await api.createBooking({ tripId: "t", batchId: "b", occupancy: "Triple", travellers: [{ fullName: "Asha" }] });
-    await api.payAdvance("book-1");
+    await api.getBookingPayment("book-1");
+    await api.getMyBooking("book-1");
+    await api.payAdvance("book-1", { provider: "phonepe", upiReference: "UPI123456", amountPaise: 100 });
     await api.applyCoupon("book-1", "TTD500");
     await api.cancelBooking("book-1");
     await api.updateProfile({ fullName: "Asha" });
@@ -67,9 +71,9 @@ describe("api client", () => {
     expect(post).toHaveBeenCalled();
     expect(patch).toHaveBeenCalled();
     expect(del).toHaveBeenCalled();
-    localStorage.setItem("ttd_token", "abc");
+    sessionStorage.setItem("ttd_token", "abc");
     expect(interceptor?.({ headers: {} }).headers.Authorization).toBe("Bearer abc");
-    localStorage.removeItem("ttd_token");
+    sessionStorage.removeItem("ttd_token");
     expect(interceptor?.({ headers: {} }).headers.Authorization).toBeUndefined();
   });
 });

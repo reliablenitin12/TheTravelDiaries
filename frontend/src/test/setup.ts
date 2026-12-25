@@ -1,12 +1,17 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
+import { clearSession } from "../lib/auth";
+import { resetConfirm } from "../lib/confirm";
 import { resetToasts } from "../lib/notify";
 
 afterEach(() => {
   cleanup();
   resetToasts();
+  resetConfirm();
+  clearSession();
   localStorage.clear();
+  sessionStorage.clear();
   vi.restoreAllMocks();
 });
 

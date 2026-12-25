@@ -1,6 +1,7 @@
 import { DepartureStatus } from "@prisma/client";
 import { Router } from "express";
 import { z } from "zod";
+import { advancePerPersonPaise } from "../../lib/advance.js";
 import { prisma } from "../../lib/prisma.js";
 import { fail, ok } from "../../utils/apiResponse.js";
 
@@ -87,6 +88,37 @@ export function serializeTripCard(trip: {
 tripsRouter.get("/categories", async (_req, res, next) => {
   try {
     return ok(res, await prisma.tripCategory.findMany({ orderBy: { name: "asc" } }));
+  } catch (error) {
+    next(error);
+  }
+});
+
+tripsRouter.get("/catalog/filters", async (_req, res, next) => {
+  try {
+    const [categories, destinations, published, departures] = await Promise.all([
+      prisma.tripCategory.findMany({ orderBy: { name: "asc" } }),
+      prisma.destination.findMany({
+        where: { isPublished: true },
+        orderBy: { name: "asc" },
+        select: { id: true, name: true, slug: true, scope: true },
+      }),
+      prisma.trip.findMany({
+        where: { status: "PUBLISHED" },
+        select: { durationDays: true, startingPricePaise: true },
+      }),
+      prisma.departureBatch.findMany({
+        where: { status: { in: [DepartureStatus.OPEN, DepartureStatus.FILLING_FAST] }, trip: { status: "PUBLISHED" } },
+        select: { startDate: true },
+      }),
+    ]);
+
+    return ok(res, {
+      categories,
+      destinations,
+      durations: [...new Set(published.map((trip) => trip.durationDays))].sort((a, b) => a - b),
+      maxPrices: [...new Set(published.map((trip) => trip.startingPricePaise))].sort((a, b) => a - b),
+      months: [...new Set(departures.map((batch) => batch.startDate.getUTCMonth() + 1))].sort((a, b) => a - b),
+    });
   } catch (error) {
     next(error);
   }
@@ -216,6 +248,7 @@ tripsRouter.get("/trips/:slug", async (req, res, next) => {
     const ratings = trip.reviews.map((review) => review.rating);
     return ok(res, {
       ...trip,
+      advancePerPersonPaise: advancePerPersonPaise(),
       categories: trip.categories.map((item) => item.category),
       types: trip.types.map((item) => item.type),
       highlights: Array.isArray(trip.highlights) ? trip.highlights : [],

@@ -1,25 +1,21 @@
 import { useState, type FormEvent } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { notifyError, notifySuccess } from "../../lib/notify";
-import { subscribeNewsletter } from "../../services/api";
+import { getCategories, subscribeNewsletter } from "../../services/api";
 
 type SiteFooterProps = {
-  phone: string;
-  email: string;
+  phone?: string;
+  email?: string;
   brandName?: string;
   tagline?: string;
   ownerName?: string;
 };
 
-export function SiteFooter({
-  phone,
-  email,
-  brandName = "The Travel Diaries",
-  tagline = "Every Journey Has a Story. Let's Create Yours.",
-  ownerName = "Amit Kumar",
-}: SiteFooterProps) {
+export function SiteFooter({ phone, email, brandName, tagline, ownerName }: SiteFooterProps) {
   const [newsletterEmail, setNewsletterEmail] = useState("");
   const [message, setMessage] = useState("");
+  const categories = useQuery({ queryKey: ["categories"], queryFn: getCategories });
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
@@ -36,17 +32,23 @@ export function SiteFooter({
 
   return (
     <footer className="bg-navy text-white">
-      <div className="mx-auto grid max-w-6xl gap-8 px-5 py-12 md:grid-cols-4">
+      <div className="site-wrap grid gap-8 py-12 md:grid-cols-4">
         <div>
-          <p className="text-sm tracking-[0.22em] uppercase">{brandName}</p>
-          <p className="mt-3 text-sm text-white/70">{tagline}</p>
-          <p className="mt-3 text-sm text-white/70">Owner: {ownerName}</p>
+          {brandName && <p className="text-sm tracking-[0.22em] uppercase">{brandName}</p>}
+          {tagline && <p className="mt-3 text-sm text-white/70">{tagline}</p>}
+          {ownerName && <p className="mt-3 text-sm text-white/70">Owner: {ownerName}</p>}
         </div>
         <div className="text-sm">
           <p className="text-white/60">Explore</p>
           <Link className="mt-2 block" to="/trips">Upcoming trips</Link>
-          <Link className="mt-2 block" to="/trips?category=treks">Himalayan treks</Link>
-          <Link className="mt-2 block" to="/trips?category=all-women">All women trips</Link>
+          {(categories.data ?? [])
+            .filter((category) => category.slug !== "customized")
+            .slice(0, 3)
+            .map((category) => (
+              <Link key={category.id} className="mt-2 block" to={`/trips?category=${category.slug}`}>
+                {category.name}
+              </Link>
+            ))}
           <Link className="mt-2 block" to="/customized">Customized trips</Link>
           <Link className="mt-2 block" to="/corporate">Corporate trips</Link>
           <Link className="mt-2 block" to="/reviews">Reviews</Link>
@@ -60,20 +62,23 @@ export function SiteFooter({
           <Link className="mt-2 block" to="/policies/cancellation-policy">Cancellation policy</Link>
           <Link className="mt-2 block" to="/policies/privacy-policy">Privacy policy</Link>
           <Link className="mt-2 block" to="/policies/terms">Terms of booking</Link>
-          <a className="mt-2 block" href={`tel:+91${phone}`}>+91 {phone}</a>
-          <a className="mt-2 block" href={`mailto:${email}`}>{email}</a>
+          {phone && <a className="mt-2 block" href={`tel:+91${phone}`}>+91 {phone}</a>}
+          {email && <a className="mt-2 block" href={`mailto:${email}`}>{email}</a>}
         </div>
         <form onSubmit={onSubmit} className="text-sm">
           <p className="text-white/60">Newsletter</p>
-          <input
-            value={newsletterEmail}
-            onChange={(event) => setNewsletterEmail(event.target.value)}
-            type="email"
-            required
-            placeholder="Email address"
-            className="mt-3 w-full px-3 py-2 text-navy"
-          />
-          <button type="submit" className="mt-2 bg-sand px-4 py-2 font-medium text-navy">
+          <label className="mt-3 block text-sm text-white/80">
+            Email address
+            <input
+              value={newsletterEmail}
+              onChange={(event) => setNewsletterEmail(event.target.value)}
+              type="email"
+              required
+              placeholder="Email address"
+              className="input mt-2"
+            />
+          </label>
+          <button type="submit" className="btn btn-secondary mt-2">
             Subscribe
           </button>
           {message && <p className="mt-2 text-white/70">{message}</p>}

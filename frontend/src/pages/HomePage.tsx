@@ -1,9 +1,11 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
+import { PhotoCarousel } from "../components/media/PhotoCarousel";
 import { PageLoader } from "../components/motion/PageLoader";
 import { Reveal } from "../components/motion/Reveal";
 import { TripCardView } from "../components/trips/TripCardView";
+import { destinationPhotos } from "../lib/destinationPhotos";
 import { notifyInfo } from "../lib/notify";
 import { getRecentTrips } from "../lib/recent";
 import { getHome, getTrips } from "../services/api";
@@ -13,7 +15,7 @@ function TripRow({ title, href, trips }: { title: string; href: string; trips: T
   if (!trips.length) return null;
   return (
     <Reveal>
-    <section className="mx-auto max-w-6xl px-5 py-14">
+    <section className="site-wrap py-14">
       <div className="flex items-end justify-between">
         <h2 className="font-[family-name:var(--font-display)] text-3xl">{title}</h2>
         <Link to={href} className="text-sm text-ocean">
@@ -54,32 +56,39 @@ export function HomePage() {
   }
 
   if (home.isLoading) return <PageLoader label="Loading journeys…" />;
-  if (home.isError || !home.data) return <p className="px-5 py-16">Could not load trips. Check that the API is running.</p>;
+  if (home.isError || !home.data) return <p className="site-wrap py-16">Could not load trips. Check that the API is running.</p>;
   const cms = home.data.cms;
+  const valueProps = [cms?.valueProp1, cms?.valueProp2, cms?.valueProp3, cms?.valueProp4].filter(Boolean);
 
   return (
     <main>
       <section className="relative min-h-[78vh] overflow-hidden bg-navy text-white">
-        <img
-          src={cms?.heroImageUrl || "https://images.unsplash.com/photo-1469474968028-56623f02e42e?auto=format&fit=crop&w=1800&q=80"}
-          alt=""
-          className="hero-kenburns absolute inset-0 h-full w-full object-cover opacity-45"
-        />
-        <div className="relative mx-auto flex min-h-[78vh] max-w-6xl flex-col justify-end px-5 py-16">
-          <p className="text-sm tracking-[0.28em] uppercase text-white/70">{cms?.heroEyebrow || cms?.brandName || "The Travel Diaries"}</p>
-          <Reveal>
-          <h1 className="mt-4 max-w-3xl font-[family-name:var(--font-display)] text-4xl leading-tight md:text-6xl">
-            {cms?.tagline || "Every Journey Has a Story. Let's Create Yours."}
-          </h1>
-          </Reveal>
-          <form onSubmit={onSearch} className="mt-8 flex max-w-xl bg-white">
+        {cms?.heroImageUrl && (
+          <img
+            src={cms.heroImageUrl}
+            alt=""
+            className="hero-kenburns absolute inset-0 h-full w-full object-cover opacity-45"
+          />
+        )}
+        <div className="site-wrap relative flex min-h-[78vh] flex-col justify-end py-16">
+          {(cms?.heroEyebrow || cms?.brandName) && (
+            <p className="text-sm tracking-[0.28em] uppercase text-white/70">{cms.heroEyebrow || cms.brandName}</p>
+          )}
+          {cms?.tagline && (
+            <Reveal>
+            <h1 className="mt-4 max-w-3xl font-[family-name:var(--font-display)] text-4xl leading-tight md:text-6xl">
+              {cms.tagline}
+            </h1>
+            </Reveal>
+          )}
+          <form onSubmit={onSearch} className="site-search mt-8 max-w-xl">
             <input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder={cms?.searchPlaceholder || "Where do you want to go?"}
-              className="w-full px-4 py-3 text-navy outline-none"
+              placeholder={cms?.searchPlaceholder || "Search"}
+              className="px-4 text-navy outline-none"
             />
-            <button type="submit" className="bg-sand px-5 font-medium text-navy">
+            <button type="submit" className="btn btn-secondary">
               Search
             </button>
           </form>
@@ -88,7 +97,7 @@ export function HomePage() {
               <Link
                 key={category.id}
                 to={category.slug === "customized" ? "/customized" : `/trips?category=${category.slug}`}
-                className="border border-white/40 px-3 py-1 text-sm"
+                className="chip border border-white/40 text-white"
               >
                 {category.name}
               </Link>
@@ -97,11 +106,49 @@ export function HomePage() {
         </div>
       </section>
 
+      {(home.data.banners ?? []).length > 0 && (
+        <Reveal>
+          <section className="bg-white py-10">
+            <div className="site-wrap grid gap-4 md:grid-cols-2">
+              {(home.data.banners ?? []).map((banner) => (
+                <article key={banner.id} className="card-lift site-card overflow-hidden bg-navy text-white">
+                  {banner.imageUrl && <img src={banner.imageUrl} alt="" className="h-44 w-full object-cover opacity-80" />}
+                  <div className="p-5">
+                    <h2 className="font-[family-name:var(--font-display)] text-2xl">{banner.title}</h2>
+                    {banner.subtitle && <p className="mt-2 text-sm text-white/80">{banner.subtitle}</p>}
+                    {banner.ctaHref && banner.ctaLabel && (
+                      <Link to={banner.ctaHref} className="mt-4 inline-block text-sm text-sand">
+                        {banner.ctaLabel}
+                      </Link>
+                    )}
+                  </div>
+                </article>
+              ))}
+            </div>
+          </section>
+        </Reveal>
+      )}
+
+      {(home.data.sections ?? []).length > 0 && (
+        <Reveal>
+          <section className="site-wrap py-10">
+            <div className="grid gap-4 md:grid-cols-2">
+              {(home.data.sections ?? []).map((section) => (
+                <article key={section.id} className="site-card p-5">
+                  <h2 className="font-[family-name:var(--font-display)] text-2xl">{section.title}</h2>
+                  {section.body && <p className="mt-3 text-slate-600">{section.body}</p>}
+                </article>
+              ))}
+            </div>
+          </section>
+        </Reveal>
+      )}
+
       <Reveal>
       <section className="border-b bg-white">
-        <div className="mx-auto grid max-w-6xl gap-4 px-5 py-8 sm:grid-cols-4">
+        <div className="site-wrap grid gap-4 py-8 sm:grid-cols-4">
           <div>
-            <p className="text-2xl">{home.data.stats.trips}+</p>
+            <p className="text-2xl">{home.data.stats.trips}</p>
             <p className="text-sm text-slate-500">Live trips</p>
           </div>
           <div>
@@ -109,13 +156,15 @@ export function HomePage() {
             <p className="text-sm text-slate-500">Destinations</p>
           </div>
           <div>
-            <p className="text-2xl">{home.data.stats.reviews}+</p>
+            <p className="text-2xl">{home.data.stats.reviews}</p>
             <p className="text-sm text-slate-500">Published reviews</p>
           </div>
-          <div>
-            <p className="text-2xl">{cms?.groupAgeValue || "18-40"}</p>
-            <p className="text-sm text-slate-500">{cms?.groupAgeLabel || home.data.stats.travellersLabel || "Typical group age"}</p>
-          </div>
+          {(cms?.groupAgeValue || cms?.groupAgeLabel || home.data.stats.travellersLabel) && (
+            <div>
+              <p className="text-2xl">{cms?.groupAgeValue}</p>
+              <p className="text-sm text-slate-500">{cms?.groupAgeLabel || home.data.stats.travellersLabel}</p>
+            </div>
+          )}
         </div>
       </section>
       </Reveal>
@@ -129,11 +178,11 @@ export function HomePage() {
       )}
 
       <TripRow title={cms?.featuredTitle || "Featured trips"} href="/trips" trips={home.data.featured} />
-      <TripRow title={cms?.bestsellersTitle || "Best sellers"} href="/trips" trips={home.data.bestsellers} />
+      <TripRow title={cms?.bestsellersTitle || "On offer"} href="/trips" trips={home.data.bestsellers} />
 
       <Reveal>
       <section className="bg-white py-14">
-        <div className="mx-auto max-w-6xl px-5">
+        <div className="site-wrap">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="font-[family-name:var(--font-display)] text-3xl">{cms?.upcomingTitle || "Upcoming departures"}</h2>
             <div className="flex gap-2">
@@ -142,7 +191,7 @@ export function HomePage() {
                   key={value}
                   type="button"
                   onClick={() => setScope(value)}
-                  className={`px-3 py-1 text-sm ${scope === value ? "bg-ocean text-white" : "border"}`}
+                  className={`chip ${scope === value ? "bg-ocean text-white" : "border"}`}
                 >
                   {value === "ALL" ? "All" : value === "DOMESTIC" ? "India" : "International"}
                 </button>
@@ -151,7 +200,7 @@ export function HomePage() {
           </div>
           <div className="mt-8 grid gap-4">
             {upcoming.map((item) => (
-              <Link key={item.id} to={`/trips/${item.trip.slug}`} className="grid gap-3 border p-4 md:grid-cols-[1fr_auto] md:items-center">
+              <Link key={item.id} to={`/trips/${item.trip.slug}`} className="site-card grid gap-3 p-4 md:grid-cols-[1fr_auto] md:items-center">
                 <div>
                   <p className="text-xs uppercase tracking-[0.16em] text-ocean">{item.trip.destination.name}</p>
                   <h3 className="mt-1 text-xl">{item.trip.title}</h3>
@@ -167,13 +216,14 @@ export function HomePage() {
       </section>
       </Reveal>
 
-      <TripRow title={cms?.backpackingTitle || "Backpacking"} href="/trips?category=backpacking" trips={home.data.backpacking} />
-      <TripRow title={cms?.treksTitle || "Himalayan treks"} href="/trips?category=treks" trips={home.data.treks} />
+      {home.data.categoryRows.map((row) => (
+        <TripRow key={row.id} title={row.name} href={`/trips?category=${row.slug}`} trips={row.trips} />
+      ))}
       <TripRow title={cms?.internationalTitle || "International"} href="/trips?scope=INTERNATIONAL" trips={home.data.international} />
 
       <Reveal>
       <section className="bg-white py-14">
-        <div className="mx-auto max-w-6xl px-5">
+        <div className="site-wrap">
           <div className="flex items-end justify-between">
             <h2 className="font-[family-name:var(--font-display)] text-3xl">{cms?.destinationsTitle || "Destinations"}</h2>
             <Link to="/destinations" className="text-sm text-ocean">
@@ -182,10 +232,8 @@ export function HomePage() {
           </div>
           <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
             {home.data.destinations.map((destination) => (
-              <Link key={destination.id} to={`/destinations/${destination.slug}`} className="card-lift overflow-hidden border bg-white">
-                {destination.heroImageUrl && (
-                  <img src={destination.heroImageUrl} alt={destination.name} className="h-28 w-full object-cover" />
-                )}
+              <Link key={destination.id} to={`/destinations/${destination.slug}`} className="card-lift site-card overflow-hidden">
+                <PhotoCarousel images={destinationPhotos(destination)} alt={destination.name} className="h-28" imgClassName="h-28 w-full object-cover" />
                 <div className="p-4">
                   <p className="text-xs uppercase tracking-[0.16em] text-ocean">{destination.scope}</p>
                   <h3 className="mt-2">{destination.name}</h3>
@@ -197,36 +245,42 @@ export function HomePage() {
       </section>
       </Reveal>
 
+      {(cms?.customTitle || cms?.customBody) && (
       <Reveal>
       <section className="bg-navy py-14 text-white">
-        <div className="mx-auto grid max-w-6xl gap-8 px-5 md:grid-cols-2">
+        <div className="site-wrap grid gap-8 md:grid-cols-2">
           <div>
-            <h2 className="font-[family-name:var(--font-display)] text-3xl">{cms?.customTitle || "Customized and corporate trips"}</h2>
-            <p className="mt-4 text-white/75">
-              {cms?.customBody || "Private groups, colleges, and companies can ask for a planned itinerary around dates, budget, and pace."}
-            </p>
+            {cms?.customTitle && <h2 className="font-[family-name:var(--font-display)] text-3xl">{cms.customTitle}</h2>}
+            {cms?.customBody && <p className="mt-4 text-white/75">{cms.customBody}</p>}
             <div className="mt-6 flex flex-wrap gap-3">
-              <Link to="/customized" className="inline-block bg-sand px-5 py-3 text-navy">
-                {cms?.customCta || "Request a custom trip"}
-              </Link>
-              <Link to="/corporate" className="inline-block border border-white/40 px-5 py-3">
-                {cms?.corporateCta || "Corporate enquiry"}
-              </Link>
+              {cms?.customCta && (
+                <Link to="/customized" className="btn btn-secondary">
+                  {cms.customCta}
+                </Link>
+              )}
+              {cms?.corporateCta && (
+                <Link to="/corporate" className="btn btn-on-dark">
+                  {cms.corporateCta}
+                </Link>
+              )}
             </div>
           </div>
-          <div className="grid gap-4 sm:grid-cols-2">
-            {[cms?.valueProp1 || "Trip captains", cms?.valueProp2 || "Safe group travel", cms?.valueProp3 || "Clear pricing", cms?.valueProp4 || "Support on call"].map((item) => (
-              <div key={item} className="border border-white/15 p-4">
-                {item}
-              </div>
-            ))}
-          </div>
+          {valueProps.length > 0 && (
+            <div className="grid gap-4 sm:grid-cols-2">
+              {valueProps.map((item) => (
+                <div key={item} className="rounded-[var(--radius-card)] border border-white/15 p-4">
+                  {item}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </section>
       </Reveal>
+      )}
 
       <Reveal>
-      <section className="mx-auto max-w-6xl px-5 py-14">
+      <section className="site-wrap py-14">
         <div className="flex items-end justify-between">
           <h2 className="font-[family-name:var(--font-display)] text-3xl">{cms?.storiesTitle || "Traveller stories"}</h2>
           <Link to="/reviews" className="text-sm text-ocean">
@@ -235,7 +289,7 @@ export function HomePage() {
         </div>
         <div className="mt-8 grid gap-4 md:grid-cols-2">
           {home.data.testimonials.map((item) => (
-            <blockquote key={item.id} className="border bg-white p-5">
+            <blockquote key={item.id} className="site-card p-5">
               <p>{item.quote}</p>
               <footer className="mt-4 text-sm text-slate-500">
                 {item.authorName} · {item.tripName}
@@ -248,11 +302,11 @@ export function HomePage() {
 
       <Reveal>
       <section className="bg-white py-14">
-        <div className="mx-auto max-w-6xl px-5">
+        <div className="site-wrap">
           <h2 className="font-[family-name:var(--font-display)] text-3xl">{cms?.blogsTitle || "Travel notes"}</h2>
           <div className="mt-8 grid gap-4 md:grid-cols-3">
             {home.data.blogs.map((blog) => (
-              <Link key={blog.id} to={`/blogs/${blog.slug}`} className="border p-5">
+              <Link key={blog.id} to={`/blogs/${blog.slug}`} className="site-card p-5">
                 {blog.coverImageUrl ? <img src={blog.coverImageUrl} alt="" className="mb-3 h-32 w-full object-cover" /> : null}
                 <h3 className="text-lg">{blog.title}</h3>
                 <p className="mt-2 text-sm text-slate-600">{blog.excerpt}</p>
@@ -264,11 +318,11 @@ export function HomePage() {
       </Reveal>
 
       <Reveal>
-      <section className="mx-auto max-w-6xl px-5 py-14">
+      <section className="site-wrap py-14">
         <h2 className="font-[family-name:var(--font-display)] text-3xl">{cms?.faqTitle || "Have any doubts?"}</h2>
         <div className="mt-6 space-y-3">
           {home.data.faqs.map((faq) => (
-            <details key={faq.id} className="border bg-white p-4">
+            <details key={faq.id} className="site-card p-4">
               <summary className="cursor-pointer font-medium">{faq.question}</summary>
               <p className="mt-2 text-sm text-slate-600">{faq.answer}</p>
             </details>

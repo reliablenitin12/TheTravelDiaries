@@ -1,40 +1,54 @@
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { Check, CircleAlert, Info, X } from "lucide-react";
+import { installFormValidation } from "../../lib/formValidate";
 import { dismissToast, subscribeToasts, type ToastItem } from "../../lib/notify";
 
-const toneClass = {
-  success: "border-ocean bg-white text-navy",
-  error: "border-red-700 bg-white text-red-800",
-  info: "border-sand bg-white text-navy",
+const toneMeta = {
+  success: { title: "Done", className: "toast-success", Icon: Check },
+  error: { title: "Sorry", className: "toast-error", Icon: CircleAlert },
+  info: { title: "Note", className: "toast-info", Icon: Info },
 };
 
 export function ToastViewport() {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const reduce = useReducedMotion();
 
-  useEffect(() => subscribeToasts(setToasts), []);
+  useEffect(() => {
+    installFormValidation();
+    return subscribeToasts(setToasts);
+  }, []);
 
   return (
-    <div className="pointer-events-none fixed right-4 top-20 z-[60] flex w-[min(92vw,22rem)] flex-col gap-3" aria-live="polite">
+    <div className="pointer-events-none fixed right-4 top-4 z-[60] flex w-auto max-w-[min(94vw,40rem)] flex-col items-end gap-2" aria-live="polite">
       <AnimatePresence>
-        {toasts.map((toast) => (
-          <motion.div
-            key={toast.id}
-            role="status"
-            initial={reduce ? false : { opacity: 0, x: 48, scale: 0.94 }}
-            animate={{ opacity: 1, x: 0, scale: 1 }}
-            exit={reduce ? undefined : { opacity: 0, x: 28, scale: 0.96 }}
-            transition={{ type: "spring", stiffness: 380, damping: 28 }}
-            className={`pointer-events-auto border px-4 py-3 shadow-lg ${toneClass[toast.tone]}`}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <p className="text-sm leading-6">{toast.message}</p>
-              <button type="button" aria-label="Dismiss notification" className="text-xs uppercase tracking-[0.14em]" onClick={() => dismissToast(toast.id)}>
-                Close
+        {toasts.map((toast) => {
+          const meta = toneMeta[toast.tone];
+          const Icon = meta.Icon;
+          return (
+            <motion.div
+              key={toast.id}
+              role="status"
+              initial={reduce ? false : { opacity: 0, x: 64 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={reduce ? undefined : { opacity: 0, x: 40 }}
+              transition={{ type: "spring", stiffness: 460, damping: 28, mass: 0.75 }}
+              className={`toast-card pointer-events-auto ${meta.className}`}
+            >
+              <span className="toast-icon" aria-hidden="true">
+                <Icon size={15} strokeWidth={2.4} />
+              </span>
+              <p className="toast-strip-copy">
+                <span className="toast-title">{meta.title}</span>
+                <span>{toast.message}</span>
+              </p>
+              <button type="button" aria-label="Dismiss notification" className="toast-close" onClick={() => dismissToast(toast.id)}>
+                <X size={14} strokeWidth={2.4} aria-hidden="true" />
               </button>
-            </div>
-          </motion.div>
-        ))}
+              <span className="toast-progress" aria-hidden="true" />
+            </motion.div>
+          );
+        })}
       </AnimatePresence>
     </div>
   );

@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
+import { expireUnpaidBookings, restoreHeldSeats } from "../../lib/expireBookings.js";
 import { prisma } from "../../lib/prisma.js";
 import { requireAuth } from "../../middleware/auth.js";
 import { fail, ok } from "../../utils/apiResponse.js";
@@ -44,6 +45,7 @@ meRouter.patch("/me", requireAuth, async (req, res, next) => {
 
 meRouter.get("/me/bookings/:id", requireAuth, async (req, res, next) => {
   try {
+    await expireUnpaidBookings();
     const booking = await prisma.booking.findFirst({
       where: { id: String(req.params.id), userId: req.user!.id },
       include: { trip: true, batch: true, travellers: true, payments: true },
@@ -57,27 +59,21 @@ meRouter.get("/me/bookings/:id", requireAuth, async (req, res, next) => {
 
 meRouter.post("/me/bookings/:id/cancel", requireAuth, async (req, res, next) => {
   try {
+    await expireUnpaidBookings();
     const booking = await prisma.booking.findFirst({
       where: { id: String(req.params.id), userId: req.user!.id },
     });
     if (!booking) return fail(res, 404, "BOOKING_NOT_FOUND", "Booking not found");
-    if (["CANCELLED", "CANCELLATION_REQUESTED", "COMPLETED", "REFUNDED"].includes(booking.status)) {
+    if (["CANCELLED", "CANCELLATION_REQUESTED", "COMPLETED", "REFUNDED", "EXPIRED"].includes(booking.status)) {
       return fail(res, 409, "CANCEL_NOT_ALLOWED", "This booking cannot be cancelled");
     }
 
-    const nextStatus = booking.status === "PENDING_PAYMENT" ? "CANCELLED" : "CANCELLATION_REQUESTED";
+    const waitingPayment = await prisma.payment.findFirst({ where: { bookingId: booking.id, status: "PENDING" } });
+    const nextStatus = booking.status === "PENDING_PAYMENT" && !waitingPayment ? "CANCELLED" : "CANCELLATION_REQUESTED";
     const updated = await prisma.$transaction(async (tx) => {
-      if (booking.status === "PENDING_PAYMENT") {
-        const batch = await tx.departureBatch.update({
-          where: { id: booking.batchId },
-          data: { seatsAvailable: { increment: booking.travellerCount } },
-        });
-        if (batch.status === "SOLD_OUT" && batch.seatsAvailable > 0) {
-          await tx.departureBatch.update({
-            where: { id: batch.id },
-            data: { status: "OPEN" },
-          });
-        }
+      if (nextStatus === "CANCELLED") {
+        await tx.seatHold.deleteMany({ where: { bookingId: booking.id } });
+        await restoreHeldSeats(tx, booking.batchId, booking.travellerCount);
       }
       return tx.booking.update({
         where: { id: booking.id },

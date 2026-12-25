@@ -43,7 +43,7 @@ Change this password before any shared or production use.
 Owner: Amit Kumar  
 Phone / WhatsApp: +91 91033 69258  
 Support: workwiththetraveldiaries@gmail.com  
-Default advance: ₹1,000 per person
+Seat booking fee: ₹1 per person
 
 ## Tests
 

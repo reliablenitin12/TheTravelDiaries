@@ -1,4 +1,4 @@
-import type { Booking, Destination, HomePayload, Quote, TripCard, TripDetail } from "../types/api";
+import type { Booking, CatalogFilters, Destination, HomePayload, PublicSettings, Quote, TripCard, TripDetail } from "../types/api";
 
 export const tripCard: TripCard = {
   id: "11111111-1111-4111-8111-111111111111",
@@ -29,6 +29,10 @@ export const destination: Destination = {
   description: "A winter valley",
   bestTimeToVisit: "December to March",
   heroImageUrl: "https://example.com/dest.jpg",
+  images: [
+    { id: "dest-img-1", url: "https://example.com/dest.jpg", alt: "Kashmir" },
+    { id: "dest-img-2", url: "https://example.com/dest-2.jpg", alt: null },
+  ],
   trips: [tripCard],
 };
 
@@ -39,7 +43,7 @@ export const tripDetail: TripDetail = {
   minAge: 18,
   maxAge: 40,
   maxGroupSize: 18,
-  advancePerPersonPaise: 100000,
+  advancePerPersonPaise: 100,
   highlights: ["Dal Lake evening"],
   thingsToCarry: "Warm layers",
   cancellationPolicy: "Credit note after advance rules.",
@@ -72,11 +76,58 @@ export const tripDetail: TripDetail = {
   related: [tripCard],
 };
 
+export const publicSettings: PublicSettings = {
+  brandName: "The Travel Diaries",
+  ownerName: "Amit Kumar",
+  phone: "9103369258",
+  whatsapp: "9103369258",
+  email: "workwiththetraveldiaries@gmail.com",
+  defaultAdvancePaise: 100,
+  upiId: "owner@upi",
+  tagline: "Every Journey Has a Story. Let's Create Yours.",
+  heroImageUrl: "/places/manali.jpg",
+  heroEyebrow: "The Travel Diaries",
+  searchPlaceholder: "Where do you want to go?",
+  groupAgeValue: "18-40",
+  groupAgeLabel: "Typical group age",
+  featuredTitle: "Featured trips",
+  bestsellersTitle: "On offer",
+  upcomingTitle: "Upcoming departures",
+  internationalTitle: "International",
+  destinationsTitle: "Destinations",
+  customTitle: "Customized and corporate trips",
+  customBody: "Private groups can ask for a planned itinerary.",
+  customCta: "Request a custom trip",
+  corporateCta: "Corporate enquiry",
+  valueProp1: "Trip captains",
+  valueProp2: "Safe group travel",
+  valueProp3: "Clear pricing",
+  valueProp4: "Support on call",
+  storiesTitle: "Traveller stories",
+  blogsTitle: "Travel notes",
+  faqTitle: "Have any doubts?",
+  tripsPageTitle: "Explore trips",
+  tripsPageIntro: "Filter by destination, month, budget, and trip style.",
+};
+
+export const catalogFilters: CatalogFilters = {
+  categories: [
+    { id: "cat-1", name: "Backpacking", slug: "backpacking" },
+    { id: "cat-2", name: "Treks", slug: "treks" },
+  ],
+  destinations: [{ id: "dest-1", name: "Kashmir", slug: "kashmir", scope: "DOMESTIC" }],
+  durations: [6, 7],
+  maxPrices: [2500000, 4000000],
+  months: [12, 1],
+};
+
 export const homePayload: HomePayload = {
   featured: [tripCard],
   bestsellers: [tripCard],
-  backpacking: [tripCard],
-  treks: [{ ...tripCard, id: "trek-1", slug: "kedarkantha", title: "Kedarkantha" }],
+  categoryRows: [
+    { id: "cat-1", name: "Backpacking", slug: "backpacking", trips: [tripCard] },
+    { id: "cat-2", name: "Treks", slug: "treks", trips: [{ ...tripCard, id: "trek-1", slug: "kedarkantha", title: "Kedarkantha" }] },
+  ],
   international: [{ ...tripCard, id: "intl-1", slug: "bali", title: "Bali", destination: { ...tripCard.destination, name: "Bali", slug: "bali", scope: "INTERNATIONAL" } }],
   upcoming: [
     {
@@ -110,6 +161,9 @@ export const homePayload: HomePayload = {
   faqs: [{ id: "faq-1", question: "How do I book?", answer: "Reserve with advance." }],
   blogs: [{ id: "blog-1", title: "Packing for snow", slug: "packing-for-snow", excerpt: "Layers", body: "Carry thermals.", coverImageUrl: "https://example.com/blog.jpg" }],
   destinations: [destination],
+  cms: publicSettings,
+  banners: [{ id: "ban-1", title: "Winter offer", subtitle: "Save on snow trips", imageUrl: "https://example.com/banner.jpg", ctaLabel: "See trips", ctaHref: "/trips" }],
+  sections: [{ id: "sec-1", key: "why-us", title: "Why travel with us", body: "Small groups and clear pricing." }],
   stats: { reviews: 12, trips: 14, destinations: 10, travellersLabel: "Group departures" },
 };
 
@@ -119,7 +173,7 @@ export const booking: Booking = {
   status: "PENDING_PAYMENT",
   occupancy: "Triple",
   travellerCount: 1,
-  payableNowPaise: 100000,
+  payableNowPaise: 100,
   totalPaise: 2500000,
   amountPaidPaise: 0,
   trip: { title: "Kashmir Winter Journey", slug: "kashmir-winter-journey" },
@@ -131,7 +185,7 @@ export const quote: Quote = {
   occupancy: "Triple",
   unitPricePaise: 2500000,
   subtotalPaise: 2500000,
-  advancePaise: 100000,
-  remainingPaise: 2400000,
+  advancePaise: 100,
+  remainingPaise: 2499900,
   seatsAvailable: 4,
 };

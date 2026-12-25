@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Reveal } from "../components/motion/Reveal";
@@ -8,7 +8,7 @@ import { AccountPage } from "../pages/AuthPages";
 import { DestinationPage } from "../pages/DestinationPage";
 import { HomePage } from "../pages/HomePage";
 import { TripDetailPage } from "../pages/TripDetailPage";
-import { booking, destination, homePayload, quote, tripCard, tripDetail } from "./fixtures";
+import { booking, destination, homePayload, publicSettings, quote, tripCard, tripDetail } from "./fixtures";
 import { renderPage, renderRoute } from "./render";
 
 vi.mock("../services/api", () => ({
@@ -36,18 +36,10 @@ vi.mock("framer-motion", async () => {
 describe("edge cases and reduced motion", () => {
   beforeEach(async () => {
     const api = await import("../services/api");
-    vi.mocked(api.getHome).mockResolvedValue({ ...homePayload, featured: [], bestsellers: [], backpacking: [], treks: [], international: [] });
+    vi.mocked(api.getHome).mockResolvedValue({ ...homePayload, featured: [], bestsellers: [], categoryRows: [], international: [] });
     vi.mocked(api.getTrips).mockResolvedValue([]);
     vi.mocked(api.getTrip).mockResolvedValue(tripDetail);
-    vi.mocked(api.getPublicSettings).mockResolvedValue({
-      brandName: "The Travel Diaries",
-      ownerName: "Amit Kumar",
-      phone: "9103369258",
-      whatsapp: "9103369258",
-      email: "workwiththetraveldiaries@gmail.com",
-      defaultAdvancePaise: 100000,
-      tagline: "Every Journey Has a Story. Let's Create Yours.",
-    });
+    vi.mocked(api.getPublicSettings).mockResolvedValue(publicSettings);
     vi.mocked(api.getDestination).mockResolvedValue({ ...destination, description: undefined, bestTimeToVisit: null, trips: undefined });
     vi.mocked(api.quoteBooking).mockResolvedValue(quote);
     vi.mocked(api.getMyBookings).mockResolvedValue([]);
@@ -85,10 +77,13 @@ describe("edge cases and reduced motion", () => {
     await user.click(screen.getByRole("button", { name: "Save profile" }));
     expect((await screen.findAllByText("Could not update profile. Check the mobile number and try again.")).length).toBeGreaterThan(0);
     await user.click(screen.getByRole("button", { name: "Apply coupon" }));
+    expect((await screen.findAllByText("Enter a coupon code first.")).length).toBeGreaterThan(0);
+    await user.type(screen.getByPlaceholderText("Coupon code"), "SAVE10");
+    await user.click(screen.getByRole("button", { name: "Apply coupon" }));
     expect((await screen.findAllByText("Coupon could not be applied.")).length).toBeGreaterThan(0);
-    await user.click(screen.getByRole("button", { name: "Pay advance" }));
-    expect((await screen.findAllByText("Could not record the advance.")).length).toBeGreaterThan(0);
+    expect(screen.getByRole("link", { name: "Pay ₹1" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Cancel booking" }));
+    await user.click(await screen.findByRole("button", { name: "Yes, cancel booking" }));
     expect((await screen.findAllByText("This booking cannot be cancelled.")).length).toBeGreaterThan(0);
   });
 
@@ -107,11 +102,10 @@ describe("edge cases and reduced motion", () => {
     await user.click(screen.getByRole("button", { name: "Share trip" }));
     expect((await screen.findAllByText("Could not share this trip.")).length).toBeGreaterThan(0);
     await user.click(screen.getByRole("button", { name: /2026/ }));
-    await user.clear(screen.getByDisplayValue("1"));
-    await user.type(screen.getByRole("spinbutton"), "2");
-    await user.type(screen.getByPlaceholderText("Traveller 1 name"), "Asha Rao");
-    await user.type(screen.getByPlaceholderText("Traveller 2 name"), "Riya Rao");
-    await user.click(screen.getByRole("button", { name: "Reserve with advance" }));
+    fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "2" } });
+    await user.type(screen.getByPlaceholderText("Traveller 1 name, example Asha Rao"), "Asha Rao");
+    await user.type(screen.getByPlaceholderText("Traveller 2 name, example Asha Rao"), "Riya Rao");
+    await user.click(screen.getByRole("button", { name: "Book seat for ₹2" }));
     expect((await screen.findAllByText("Could not create booking. Check seats, log in, and try again.")).length).toBeGreaterThan(0);
     await user.click(screen.getByRole("button", { name: "Save to wishlist" }));
     expect((await screen.findAllByText("Could not save this trip.")).length).toBeGreaterThan(0);

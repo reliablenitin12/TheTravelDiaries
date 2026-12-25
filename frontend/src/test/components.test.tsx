@@ -1,13 +1,16 @@
-import { screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { FloatingActions } from "../components/layout/FloatingActions";
 import { SiteFooter } from "../components/layout/SiteFooter";
 import { SiteHeader } from "../components/layout/SiteHeader";
+import { PhotoCarousel } from "../components/media/PhotoCarousel";
 import { PageLoader } from "../components/motion/PageLoader";
+import { confirmAction } from "../lib/confirm";
+import { destinationPhotos } from "../lib/destinationPhotos";
 import { PageFade, Reveal } from "../components/motion/Reveal";
 import { TripCardView } from "../components/trips/TripCardView";
-import { setSession } from "../lib/auth";
+import { setSession, useSession } from "../lib/auth";
 import { notifySuccess } from "../lib/notify";
 import { tripCard } from "./fixtures";
 import { renderPage } from "./render";
@@ -21,9 +24,13 @@ vi.mock("../services/api", () => ({
     phone: "9103369258",
     whatsapp: "9103369258",
     email: "workwiththetraveldiaries@gmail.com",
-    defaultAdvancePaise: 100000,
+    defaultAdvancePaise: 100,
     tagline: "Every Journey Has a Story. Let's Create Yours.",
   }),
+  getCategories: vi.fn().mockResolvedValue([
+    { id: "cat-1", name: "Backpacking", slug: "backpacking" },
+    { id: "cat-2", name: "Treks", slug: "treks" },
+  ]),
 }));
 
 describe("shared components", () => {
@@ -67,6 +74,17 @@ describe("shared components", () => {
     await user.click(screen.getAllByText("Admin").at(-1)!);
   });
 
+  it("updates the signed-in name when this tab's session changes", async () => {
+    function SessionName() {
+      const session = useSession();
+      return <p>{session?.fullName ?? "Guest"}</p>;
+    }
+    renderPage(<SessionName />);
+    expect(screen.getByText("Guest")).toBeInTheDocument();
+    setSession("token", { id: "9", email: "admin@ttd", fullName: "Amit Kumar", roles: ["SUPER_ADMIN"] });
+    expect(await screen.findByText("Amit Kumar")).toBeInTheDocument();
+  });
+
   it("submits footer newsletter success and failure", async () => {
     const api = await import("../services/api");
     const user = userEvent.setup();
@@ -105,12 +123,109 @@ describe("shared components", () => {
     await user.click(screen.getByRole("button", { name: "Close" }));
   });
 
+  it("shows an animated confirmation and escape closes it", async () => {
+    const user = userEvent.setup();
+    renderPage(<p>Ready</p>);
+    const pending = confirmAction({ title: "Leave this page?", message: "Unsaved changes will be lost." });
+    expect(await screen.findByRole("alertdialog")).toHaveTextContent("Leave this page?");
+    await user.keyboard("{Escape}");
+    await expect(pending).resolves.toBe(false);
+  });
+
   it("animates a notification and lets the traveller dismiss it", async () => {
     const user = userEvent.setup();
     renderPage(<p>Ready</p>);
     notifySuccess("You have logged in successfully");
     expect((await screen.findAllByText("You have logged in successfully")).length).toBeGreaterThan(0);
+    expect(screen.getByText("Done")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Dismiss notification" }));
     await waitFor(() => expect(screen.queryByText("You have logged in successfully")).not.toBeInTheDocument());
+  });
+
+  it("collects unique destination photos and auto-plays a carousel", () => {
+    expect(destinationPhotos({ name: "Spiti" })).toEqual([]);
+    expect(
+      destinationPhotos({
+        name: "Spiti",
+        heroImageUrl: "/places/spiti.jpg",
+        images: [{ url: "/places/spiti.jpg", alt: "Kaza" }, { url: "  " }, { url: "/places/kaza.jpg", alt: null }],
+      }),
+    ).toEqual([
+      { url: "/places/spiti.jpg", alt: "Kaza" },
+      { url: "/places/kaza.jpg", alt: "Spiti" },
+    ]);
+    const { container } = renderPage(<PhotoCarousel images={[]} alt="Empty" />);
+    expect(container.querySelector("img")).toBeNull();
+    renderPage(<PhotoCarousel images={[{ url: "/places/manali.jpg", alt: "Manali" }]} alt="Manali" imgClassName="h-44" />);
+    expect(screen.getByRole("img", { name: "Manali" })).toHaveAttribute("src", "/places/manali.jpg");
+
+    vi.useFakeTimers();
+    renderPage(
+      <PhotoCarousel
+        images={[
+          { url: "/places/manali.jpg", alt: "Manali hills" },
+          { url: "/places/kasol.jpg", alt: "Kasol" },
+          { url: "/places/manali.jpg", alt: "Duplicate" },
+        ]}
+        alt="Manali"
+        intervalMs={1000}
+        controls
+      />,
+    );
+    expect(screen.getByRole("img", { name: "Manali hills" })).toHaveClass("is-active");
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.getByRole("img", { name: "Kasol" })).toHaveClass("is-active");
+    fireEvent.click(screen.getByRole("button", { name: "Previous photo" }));
+    expect(screen.getByRole("img", { name: "Manali hills" })).toHaveClass("is-active");
+    fireEvent.click(screen.getByRole("button", { name: "Next photo" }));
+    expect(screen.getByRole("img", { name: "Kasol" })).toHaveClass("is-active");
+    fireEvent.click(screen.getByRole("button", { name: "Show photo 1" }));
+    expect(screen.getByRole("img", { name: "Manali hills" })).toHaveClass("is-active");
+    fireEvent.mouseEnter(screen.getByLabelText("Manali photos"));
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.getByRole("img", { name: "Manali hills" })).toHaveClass("is-active");
+    fireEvent.mouseLeave(screen.getByLabelText("Manali photos"));
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.getByRole("img", { name: "Kasol" })).toHaveClass("is-active");
+    vi.useRealTimers();
+  });
+
+  it("does not auto-play photos when motion is turned off", () => {
+    const original = window.matchMedia;
+    window.matchMedia = (query: string) =>
+      ({
+        matches: query.includes("prefers-reduced-motion"),
+        media: query,
+        onchange: null,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      }) as unknown as MediaQueryList;
+    vi.useFakeTimers();
+    renderPage(
+      <PhotoCarousel
+        images={[
+          { url: "/places/manali.jpg", alt: "Manali hills" },
+          { url: "/places/kasol.jpg", alt: "Kasol" },
+        ]}
+        alt="Manali"
+        intervalMs={1000}
+        autoPlay={false}
+      />,
+    );
+    act(() => {
+      vi.advanceTimersByTime(3000);
+    });
+    expect(screen.getByRole("img", { name: "Manali hills" })).toHaveClass("is-active");
+    vi.useRealTimers();
+    window.matchMedia = original;
   });
 });

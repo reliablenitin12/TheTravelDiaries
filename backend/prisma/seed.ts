@@ -1,6 +1,6 @@
-import { PrismaClient, DestinationScope } from "@prisma/client";
+import { PrismaClient } from "@prisma/client";
 import argon2 from "argon2";
-import { seedCatalog } from "./seed-catalog.js";
+import { seedPages } from "./seed-pages.js";
 
 const prisma = new PrismaClient();
 
@@ -23,19 +23,6 @@ const roles: Record<string, string[]> = {
   CONTENT_MANAGER: ["admin.access", "content.manage", "trips.manage"],
   SUPPORT_EXECUTIVE: ["admin.access", "support.manage", "customers.manage"],
 };
-
-const destinations = [
-  ["Himachal Pradesh", "himachal-pradesh", DestinationScope.DOMESTIC, "North India", "/places/manali.jpg", "Hill circuits, cafes, and winter roads from Delhi."],
-  ["Kashmir", "kashmir", DestinationScope.DOMESTIC, "North India", "https://images.unsplash.com/photo-1595815771614-ade9d652a65d?auto=format&fit=crop&w=1400&q=80", "Winter valleys, houseboats, and snow days around Srinagar."],
-  ["Ladakh", "ladakh", DestinationScope.DOMESTIC, "North India", "/places/pangong.jpg", "High-altitude roads, bike expeditions, and Leh acclimatisation."],
-  ["Uttarakhand", "uttarakhand", DestinationScope.DOMESTIC, "North India", "/places/kedarnath.jpg", "Himalayan treks, Auli snow, and Rishikesh closes."],
-  ["Rajasthan", "rajasthan", DestinationScope.DOMESTIC, "West India", "https://images.unsplash.com/photo-1477587458883-47145ed94245?auto=format&fit=crop&w=1400&q=80", "Forts, desert nights, and old-city circuits."],
-  ["Meghalaya", "meghalaya", DestinationScope.DOMESTIC, "Northeast India", "/places/meghalaya.jpg", "Root bridges, river days, and a Kaziranga window."],
-  ["Kerala", "kerala", DestinationScope.DOMESTIC, "South India", "https://images.unsplash.com/photo-1602216056096-3b40cc0c9944?auto=format&fit=crop&w=1400&q=80", "Tea hills, spice country, and backwater nights."],
-  ["Thailand", "thailand", DestinationScope.INTERNATIONAL, "Southeast Asia", "https://images.unsplash.com/photo-1552465011-b4e21bf6e79a?auto=format&fit=crop&w=1400&q=80", "Hosted island departures through Phuket and Krabi."],
-  ["Bali", "bali", DestinationScope.INTERNATIONAL, "Southeast Asia", "https://images.unsplash.com/photo-1537996194471-e657df975ab4?auto=format&fit=crop&w=1400&q=80", "Ubud days, temples, and coastal evenings."],
-  ["Vietnam", "vietnam", DestinationScope.INTERNATIONAL, "Southeast Asia", "https://images.unsplash.com/photo-1528127269322-539801943592?auto=format&fit=crop&w=1400&q=80", "Hanoi streets and a Ha Long water window."],
-] as const;
 
 async function main() {
   for (const key of permissions) {
@@ -93,11 +80,12 @@ async function main() {
     phone: "9103369258",
     whatsapp: "9103369258",
     email: "workwiththetraveldiaries@gmail.com",
-    defaultAdvancePaise: "100000",
+    defaultAdvancePaise: "100",
+    upiId: "8448074258@ybl",
     tagline: "Every Journey Has a Story. Let's Create Yours.",
     brandName: "The Travel Diaries",
     logoUrl: "/brand/logo.jpg",
-    heroImageUrl: "https://images.unsplash.com/photo-1469474968028-56623f02e42e?auto=format&fit=crop&w=1800&q=80",
+    heroImageUrl: "/places/manali.jpg",
     heroEyebrow: "The Travel Diaries",
     searchPlaceholder: "Where do you want to go?",
     groupAgeValue: "18-40",
@@ -129,25 +117,7 @@ async function main() {
     if (!existing) await prisma.businessSetting.create({ data: { key, value } });
   }
 
-  for (const [name, slug, scope, region, heroImageUrl, summary] of destinations) {
-    const existingDestination = await prisma.destination.findUnique({ where: { slug } });
-    if (existingDestination) continue;
-    await prisma.destination.create({
-      data: {
-        name,
-        slug,
-        scope,
-        region,
-        summary,
-        description: `${summary} The Travel Diaries runs group departures here with a trip captain, listed stays, and fixed dates.`,
-        heroImageUrl,
-        bestTimeToVisit: scope === "INTERNATIONAL" ? "November to April" : "October to April",
-        isPublished: true,
-      },
-    });
-  }
-
-  await seedCatalog();
+  await seedPages(prisma);
 }
 
 main()

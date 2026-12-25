@@ -1,11 +1,12 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { App } from "../app/App";
-import { homePayload } from "./fixtures";
+import { catalogFilters, homePayload, publicSettings } from "./fixtures";
 
 const api = vi.hoisted(() => ({
   getHome: vi.fn(),
   getPublicSettings: vi.fn(),
+  getCategories: vi.fn(),
   subscribeNewsletter: vi.fn(),
   submitEnquiry: vi.fn(),
   getTrips: vi.fn(),
@@ -19,15 +20,8 @@ vi.mock("../services/api", () => api);
 describe("app shell", () => {
   it("renders the homepage route", async () => {
     api.getHome.mockResolvedValue(homePayload);
-    api.getPublicSettings.mockResolvedValue({
-      brandName: "The Travel Diaries",
-      ownerName: "Amit Kumar",
-      phone: "9103369258",
-      whatsapp: "9103369258",
-      email: "workwiththetraveldiaries@gmail.com",
-      defaultAdvancePaise: 100000,
-      tagline: "Every Journey Has a Story. Let's Create Yours.",
-    });
+    api.getPublicSettings.mockResolvedValue(publicSettings);
+    api.getCategories.mockResolvedValue(catalogFilters.categories);
     api.getTrips.mockResolvedValue([]);
     render(<App />);
     expect(await screen.findByText("Every Journey Has a Story. Let's Create Yours.")).toBeInTheDocument();

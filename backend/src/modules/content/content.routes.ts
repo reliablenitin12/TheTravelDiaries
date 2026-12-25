@@ -32,12 +32,15 @@ async function cards(where: object, take = 8) {
 
 contentRouter.get("/home", async (_req, res, next) => {
   try {
-    const [featured, bestsellers, backpacking, treks, international, upcoming, categories, testimonials, faqs, blogs, destinations, reviewCount, tripCount, settings] =
+    const [featured, discounted, international, upcoming, categories, testimonials, faqs, blogs, destinations, reviewCount, tripCount, settings, banners, sections] =
       await Promise.all([
         cards({ isFeatured: true }, 8),
-        cards({ badge: "Bestseller" }, 6),
-        cards({ categories: { some: { category: { slug: "backpacking" } } } }, 6),
-        cards({ categories: { some: { category: { slug: "treks" } } } }, 6),
+        prisma.trip.findMany({
+          where: { status: "PUBLISHED", compareAtPricePaise: { not: null } },
+          include: cardInclude,
+          orderBy: { isFeatured: "desc" },
+          take: 24,
+        }),
         cards({ destination: { scope: "INTERNATIONAL" } }, 6),
         prisma.departureBatch.findMany({
           where: { status: { in: ["OPEN", "FILLING_FAST"] }, trip: { status: "PUBLISHED" } },
@@ -64,19 +67,38 @@ contentRouter.get("/home", async (_req, res, next) => {
         prisma.testimonial.findMany({ where: { isPublished: true }, orderBy: { sortOrder: "asc" } }),
         prisma.faq.findMany({ where: { isPublished: true }, orderBy: { sortOrder: "asc" } }),
         prisma.blog.findMany({ where: { isPublished: true }, orderBy: { publishedAt: "desc" }, take: 4 }),
-        prisma.destination.findMany({ where: { isPublished: true }, orderBy: { name: "asc" } }),
+        prisma.destination.findMany({
+          where: { isPublished: true },
+          orderBy: { name: "asc" },
+          include: { images: { orderBy: { sortOrder: "asc" } } },
+        }),
         prisma.review.count({ where: { isPublished: true } }),
         prisma.trip.count({ where: { status: "PUBLISHED" } }),
         loadCmsSettings(),
+        prisma.homepageBanner.findMany({ where: { isEnabled: true }, orderBy: { sortOrder: "asc" } }),
+        prisma.homepageSection.findMany({ where: { isEnabled: true }, orderBy: { sortOrder: "asc" } }),
       ]);
 
     const cms = publicSettingsFrom(settings);
+    const bestsellers = discounted
+      .filter((trip) => (trip.compareAtPricePaise ?? 0) > trip.startingPricePaise)
+      .slice(0, 6)
+      .map((trip) => serializeTripCard(trip as unknown as Parameters<typeof serializeTripCard>[0]));
+    const categoryRows = (
+      await Promise.all(
+        categories.map(async (category) => ({
+          id: category.id,
+          name: category.name,
+          slug: category.slug,
+          trips: await cards({ categories: { some: { categoryId: category.id } } }, 6),
+        })),
+      )
+    ).filter((row) => row.trips.length > 0);
 
     return ok(res, {
       featured,
       bestsellers,
-      backpacking,
-      treks,
+      categoryRows,
       international,
       upcoming,
       categories,
@@ -85,6 +107,13 @@ contentRouter.get("/home", async (_req, res, next) => {
       blogs,
       destinations,
       cms,
+      banners,
+      sections: sections.map((section) => ({
+        id: section.id,
+        key: section.key,
+        title: section.title,
+        body: typeof section.payload === "object" && section.payload && "body" in section.payload ? String((section.payload as { body?: unknown }).body ?? "") : "",
+      })),
       stats: {
         reviews: reviewCount,
         trips: tripCount,

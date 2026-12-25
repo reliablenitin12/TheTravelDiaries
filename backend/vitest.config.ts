@@ -5,6 +5,7 @@ export default defineConfig({
     environment: "node",
     env: { NODE_ENV: "test" },
     setupFiles: ["./src/test/setup.ts"],
+    globalTeardown: ["./src/test/globalTeardown.ts"],
     fileParallelism: false,
     coverage: {
       provider: "v8",

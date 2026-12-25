@@ -12,6 +12,7 @@ export type PublicSettings = {
   whatsapp: string;
   email: string;
   defaultAdvancePaise: number;
+  upiId?: string;
   tagline: string;
   logoUrl?: string;
   heroImageUrl?: string;
@@ -51,6 +52,7 @@ export type Destination = {
   description?: string;
   bestTimeToVisit?: string | null;
   heroImageUrl?: string | null;
+  images?: { id: string; url: string; alt: string | null }[];
   trips?: TripCard[];
 };
 
@@ -106,11 +108,18 @@ export type TripDetail = TripCard & {
   related: TripCard[];
 };
 
+export type CatalogFilters = {
+  categories: { id: string; name: string; slug: string }[];
+  destinations: { id: string; name: string; slug: string; scope: "DOMESTIC" | "INTERNATIONAL" }[];
+  durations: number[];
+  maxPrices: number[];
+  months: number[];
+};
+
 export type HomePayload = {
   featured: TripCard[];
   bestsellers: TripCard[];
-  backpacking: TripCard[];
-  treks: TripCard[];
+  categoryRows: { id: string; name: string; slug: string; trips: TripCard[] }[];
   international: TripCard[];
   upcoming: Array<{
     id: string;
@@ -126,6 +135,8 @@ export type HomePayload = {
   blogs: { id: string; title: string; slug: string; excerpt: string; body?: string; coverImageUrl?: string | null }[];
   destinations: Destination[];
   cms?: PublicSettings;
+  banners?: Array<{ id: string; title: string; subtitle?: string | null; imageUrl: string; ctaLabel?: string | null; ctaHref?: string | null }>;
+  sections?: Array<{ id: string; key: string; title: string; body: string }>;
   stats: { reviews: number; trips: number; destinations: number; travellersLabel: string };
 };
 
@@ -139,7 +150,21 @@ export type Booking = {
   totalPaise: number;
   amountPaidPaise: number;
   trip: { title: string; slug: string };
-  batch: { startDate: string; endDate: string };
+  batch: { startDate: string; endDate: string; pickupLocation?: string };
+  travellers?: { fullName: string; phone?: string | null }[];
+  payments?: { id?: string; amountPaise: number; provider: string; providerPaymentId?: string | null; status: string }[];
+};
+
+export type PaymentCheckout = {
+  booking: Booking;
+  amountPaise: number;
+  receivedPaise?: number;
+  awaitingConfirmPaise?: number;
+  pendingPaise?: number;
+  nextDuePaise?: number;
+  upiId: string;
+  payeeName: string;
+  intents: { upi: string; phonepe: string } | null;
 };
 
 export type Quote = {

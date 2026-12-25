@@ -3,6 +3,8 @@ import { getToken } from "../lib/auth";
 import type {
   ApiResponse,
   Booking,
+  PaymentCheckout,
+  CatalogFilters,
   Destination,
   HomePayload,
   PublicSettings,
@@ -36,6 +38,16 @@ export async function getHome() {
 
 export async function getTrips(params?: Record<string, string | undefined>) {
   const { data } = await api.get<ApiResponse<TripCard[]>>("/trips", { params });
+  return data.data;
+}
+
+export async function getCategories() {
+  const { data } = await api.get<ApiResponse<Array<{ id: string; name: string; slug: string }>>>("/categories");
+  return data.data;
+}
+
+export async function getCatalogFilters() {
+  const { data } = await api.get<ApiResponse<CatalogFilters>>("/catalog/filters");
   return data.data;
 }
 
@@ -146,8 +158,18 @@ export async function createBooking(payload: {
   return data.data;
 }
 
-export async function payAdvance(bookingId: string) {
-  const { data } = await api.post<ApiResponse<Booking>>(`/bookings/${bookingId}/pay-advance`);
+export async function getBookingPayment(bookingId: string) {
+  const { data } = await api.get<ApiResponse<PaymentCheckout>>(`/bookings/${bookingId}/payment`);
+  return data.data;
+}
+
+export async function getMyBooking(bookingId: string) {
+  const { data } = await api.get<ApiResponse<Booking>>(`/me/bookings/${bookingId}`);
+  return data.data;
+}
+
+export async function payAdvance(bookingId: string, payload: { provider: string; upiReference: string; amountPaise?: number }) {
+  const { data } = await api.post<ApiResponse<Booking>>(`/bookings/${bookingId}/pay-advance`, payload);
   return data.data;
 }
 

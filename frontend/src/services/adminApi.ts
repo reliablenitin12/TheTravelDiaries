@@ -47,10 +47,14 @@ export const deleteAdminNotification = (id: string) => send("delete", `/admin/no
 export const markAdminNotificationsRead = () => send("post", "/admin/notifications/read-all");
 export const getAdminBookings = () => get<Array<Record<string, unknown>>>("/admin/bookings");
 export const updateAdminBooking = (id: string, status: string, note?: string) => send("patch", `/admin/bookings/${id}`, { status, note });
+export const updateAdminBookingTravellers = (id: string, travellers: Array<Record<string, unknown>>) =>
+  send("patch", `/admin/bookings/${id}`, { travellers });
 export const recordAdminPayment = (id: string, amountPaise: number, note?: string) =>
   send("post", `/admin/bookings/${id}/payments`, { amountPaise, note });
 export const getAdminPayments = () => get<Array<Record<string, unknown>>>("/admin/payments");
 export const updateAdminPayment = (id: string, payload: Record<string, unknown>) => send("patch", `/admin/payments/${id}`, payload);
+export const confirmAdminPayment = (id: string) => send("post", `/admin/payments/${id}/confirm`);
+export const rejectAdminPayment = (id: string) => send("post", `/admin/payments/${id}/reject`);
 export const deleteAdminPayment = (id: string) => send("delete", `/admin/payments/${id}`);
 export const deleteAdminUser = (id: string) => send("delete", `/admin/users/${id}`);
 export const getAdminUsers = () => get<Array<Record<string, unknown>>>("/admin/users");
@@ -110,6 +114,27 @@ export const updateAdminCategory = (id: string, payload: Record<string, unknown>
 export const deleteAdminCategory = (id: string) => send("delete", `/admin/categories/${id}`);
 export const getAdminUploads = () => get<Array<Record<string, unknown>>>("/admin/uploads");
 export const deleteAdminUpload = (id: string) => send("delete", `/admin/uploads/${id}`);
+
+export const getAdminBanners = () => get<Array<Record<string, unknown>>>("/admin/banners");
+export const createAdminBanner = (payload: Record<string, unknown>) => send("post", "/admin/banners", payload);
+export const updateAdminBanner = (id: string, payload: Record<string, unknown>) => send("patch", `/admin/banners/${id}`, payload);
+export const deleteAdminBanner = (id: string) => send("delete", `/admin/banners/${id}`);
+export const getAdminSections = () => get<Array<Record<string, unknown>>>("/admin/sections");
+export const createAdminSection = (payload: Record<string, unknown>) => send("post", "/admin/sections", payload);
+export const updateAdminSection = (id: string, payload: Record<string, unknown>) => send("patch", `/admin/sections/${id}`, payload);
+export const deleteAdminSection = (id: string) => send("delete", `/admin/sections/${id}`);
+export const getAdminTripTypes = () => get<Array<Record<string, unknown>>>("/admin/trip-types");
+export const createAdminTripType = (payload: Record<string, unknown>) => send("post", "/admin/trip-types", payload);
+export const updateAdminTripType = (id: string, payload: Record<string, unknown>) => send("patch", `/admin/trip-types/${id}`, payload);
+export const deleteAdminTripType = (id: string) => send("delete", `/admin/trip-types/${id}`);
+export const getAdminRefunds = () => get<Array<Record<string, unknown>>>("/admin/refunds");
+export const createAdminRefund = (payload: Record<string, unknown>) => send("post", "/admin/refunds", payload);
+export const updateAdminRefund = (id: string, payload: Record<string, unknown>) => send("patch", `/admin/refunds/${id}`, payload);
+export const deleteAdminRefund = (id: string) => send("delete", `/admin/refunds/${id}`);
+export const getAdminWishlists = () => get<Array<Record<string, unknown>>>("/admin/wishlists");
+export const deleteAdminWishlist = (userId: string, tripId: string) => send("delete", `/admin/wishlists/${userId}/${tripId}`);
+export const getAdminHolds = () => get<Array<Record<string, unknown>>>("/admin/holds");
+export const deleteAdminHold = (id: string) => send("delete", `/admin/holds/${id}`);
 
 export async function uploadAdminImage(file: File) {
   const data = await new Promise<string>((resolve, reject) => {
